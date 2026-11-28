@@ -1,0 +1,100 @@
+from datetime import date
+
+from app.models import AppData, StreamRecord
+from app.stream_review import (
+    apply_stream_patch,
+    merge_plaid_streams,
+    merge_stream,
+    normalize_merchant,
+    needs_review_count,
+    plaid_stream_to_record,
+)
+
+
+def test_dismiss_persists():
+    existing = StreamRecord(
+        stream_id="s1",
+        direction="outflow",
+        description="Coffee",
+        amount=5,
+        frequency="weekly",
+        review_status="confirmed",
+        role="not_recurring",
+        needs_review=False,
+    )
+    incoming = plaid_stream_to_record(
+        {
+            "stream_id": "s1",
+            "description": "Coffee",
+            "frequency": "weekly",
+            "last_amount": {"amount": 6},
+            "average_amount": {"amount": 5.5},
+            "last_date": "2025-01-01",
+            "predicted_next_date": "2025-01-08",
+            "is_active": True,
+            "status": "MATURE",
+        },
+        "outflow",
+    )
+    merged = merge_stream(existing, incoming, [])
+    assert merged.role == "not_recurring"
+    assert merged.needs_review is False
+
+
+def test_new_stream_pending():
+    incoming = plaid_stream_to_record(
+        {
+            "stream_id": "new",
+            "description": "Unknown",
+            "frequency": "monthly",
+            "last_amount": {"amount": 50},
+            "average_amount": {"amount": 50},
+            "last_date": "2025-01-01",
+            "predicted_next_date": "2025-02-01",
+            "is_active": True,
+            "status": "MATURE",
+        },
+        "outflow",
+    )
+    merged = merge_stream(None, incoming, [])
+    assert merged.review_status in ("pending", "auto_suggested")
+    assert merged.role == "unclassified"
+    assert merged.needs_review is True
+
+
+def test_blocklist_on_patch():
+    data = AppData()
+    data.streams["x"] = StreamRecord(
+        stream_id="x",
+        direction="outflow",
+        merchant_name="Starbucks",
+        description="SBUX",
+        amount=10,
+        frequency="weekly",
+        next_date=date(2025, 1, 1),
+    )
+    apply_stream_patch(
+        data,
+        "x",
+        {"role": "not_recurring", "block_merchant": True},
+    )
+    assert normalize_merchant("Starbucks") in data.merchant_blocklist
+
+
+def test_merge_assigns_blocklisted():
+    data = AppData(merchant_blocklist=[normalize_merchant("Netflix")])
+    raw = {
+        "stream_id": "n1",
+        "merchant_name": "Netflix",
+        "description": "NETFLIX",
+        "frequency": "monthly",
+        "last_amount": {"amount": 20},
+        "average_amount": {"amount": 20},
+        "last_date": "2025-01-01",
+        "predicted_next_date": "2025-02-01",
+        "is_active": True,
+        "status": "MATURE",
+    }
+    data = merge_plaid_streams(data, [], [raw])
+    assert data.streams["n1"].role == "not_recurring"
+    assert needs_review_count(data) == 0

@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cash Flow Payment Planner</title>
+<script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f5f5f3; color: #1a1a1a; font-size: 15px; }
+  .page { max-width: 820px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+  h1 { font-size: 22px; font-weight: 500; margin-bottom: 4px; }
+  .sub { font-size: 14px; color: #666; margin-bottom: 1.25rem; }
+  .sec { margin-bottom: 1.5rem; }
+  .sec-title { font-size: 11px; font-weight: 600; color: #888; text-transform: uppercase; letter-spacing: .07em; margin-bottom: 10px; }
+  .card { background: #fff; border: 1px solid #e5e5e5; border-radius: 12px; padding: 1rem 1.25rem; }
+  .row { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+  .row:last-child { margin-bottom: 0; }
+  label { font-size: 13px; color: #666; white-space: nowrap; }
+  input, select { height: 36px; border: 1px solid #ddd; border-radius: 8px; padding: 0 10px; font-size: 14px; background: #fafafa; color: #1a1a1a; outline: none; }
+  input:focus, select:focus { border-color: #aaa; background: #fff; }
+  input[type=number] { width: 120px; }
+  input[type=text] { flex: 1; min-width: 100px; }
+  input[type=date] { width: 152px; }
+  .btn { height: 36px; padding: 0 14px; font-size: 13px; border: 1px solid #ddd; border-radius: 8px; background: #fff; color: #333; cursor: pointer; }
+  .btn:hover { background: #f5f5f5; }
+  .btn-dark { background: #1a1a1a; color: #fff; border-color: #1a1a1a; }
+  .btn-dark:hover { background: #333; }
+  .btn-sm { height: 30px; font-size: 12px; padding: 0 10px; }
+  .banner { background: #fef9c3; border: 1px solid #fde047; border-radius: 12px; padding: 12px 1rem; margin-bottom: 1rem; display: none; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .banner.show { display: flex; }
+  .grid-bills { display: grid; grid-template-columns: 64px 1fr 110px 32px; gap: 8px; align-items: center; padding: 4px 0; }
+  .grid-cc { display: grid; grid-template-columns: 152px 1fr 110px 32px; gap: 8px; align-items: center; padding: 4px 0; }
+  .th { display: grid; gap: 8px; font-size: 11px; color: #999; text-transform: uppercase; letter-spacing: .05em; padding: 0 0 6px; border-bottom: 1px solid #eee; margin-bottom: 4px; }
+  .review-card { border: 1px solid #eee; border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; background: #fafafa; }
+  .review-card.updated { border-color: #fbbf24; background: #fffbeb; }
+  .review-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .rm { width: 28px; height: 28px; border: none; background: none; color: #aaa; cursor: pointer; font-size: 16px; border-radius: 6px; }
+  .rm:hover { background: #fee2e2; color: #dc2626; }
+  .divider { border: none; border-top: 1px solid #e5e5e5; margin: 2rem 0; }
+  .metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+  .metric { background: #f5f5f3; border-radius: 8px; padding: .875rem 1rem; }
+  .metric-label { font-size: 12px; color: #888; margin-bottom: 4px; }
+  .metric-value { font-size: 22px; font-weight: 500; }
+  .good { color: #16a34a; }
+  .bad { color: #dc2626; }
+  .warn { color: #d97706; }
+  .wb { background: #f9f9f7; border: 1px solid #e5e5e5; border-radius: 12px; padding: .875rem 1rem; margin-bottom: 10px; }
+  .tl-head { display: grid; grid-template-columns: 84px 1fr 90px 100px; gap: 8px; font-size: 11px; color: #999; text-transform: uppercase; padding: 0 8px 6px; border-bottom: 1px solid #eee; }
+  .tl-row { display: grid; grid-template-columns: 84px 1fr 90px 100px; gap: 8px; padding: 7px 8px; border-bottom: 1px solid #f0f0f0; font-size: 13px; align-items: center; }
+  .tag { font-size: 10px; padding: 1px 6px; border-radius: 4px; background: #eee; margin-left: 6px; }
+  #login-overlay { position: fixed; inset: 0; background: #f5f5f3; display: flex; align-items: center; justify-content: center; z-index: 50; }
+  #login-overlay.hide { display: none; }
+  #results { display: none; }
+  .hint { font-size: 12px; color: #888; margin-top: 6px; }
+  #review-section { display: none; }
+  #review-section.open { display: block; }
+</style>
+</head>
+<body>
+<div id="login-overlay">
+  <div class="card" style="width:320px;">
+    <h1 style="margin-bottom:12px;">Sign in</h1>
+    <input type="password" id="login-pw" placeholder="App password" style="width:100%;margin-bottom:10px;">
+    <button class="btn btn-dark" style="width:100%;" onclick="doLogin()">Continue</button>
+    <p id="login-err" class="hint" style="color:#dc2626;"></p>
+  </div>
+</div>
+
+<div class="page">
+  <div class="row" style="justify-content:space-between;">
+    <div>
+      <h1>Cash flow payment planner</h1>
+      <p class="sub">Safe-to-spend uses lookahead through the next pay period. Confirm bills from your bank before they affect projections.</p>
+    </div>
+    <button class="btn btn-sm" onclick="doLogout()">Log out</button>
+  </div>
+
+  <div class="row" style="margin-bottom:1rem;">
+    <button class="btn" id="btn-connect" onclick="connectBank()">Connect bank</button>
+    <button class="btn" onclick="syncBank()">Sync from bank</button>
+    <span id="sync-status" class="hint"></span>
+  </div>
+
+  <div id="review-banner" class="banner">
+    <span><strong id="review-count">0</strong> streams need review</span>
+    <button class="btn btn-sm" onclick="openReview()">Review now</button>
+  </div>
+
+  <div class="sec" id="review-section">
+    <div class="sec-title">Review queue</div>
+    <div class="card" id="review-list"></div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-title">Starting point</div>
+    <div class="card">
+      <div class="row">
+        <label>Current checking balance ($)</label>
+        <input type="number" id="bal" min="0" step="50">
+      </div>
+      <div class="row">
+        <label>Safety buffer ($)</label>
+        <input type="number" id="buf" min="0" step="50" value="500">
+      </div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-title">Income</div>
+    <div class="card">
+      <div class="row">
+        <label>Paycheck ($)</label>
+        <input type="number" id="pc-amt" min="0" step="50">
+        <label>Next payday</label>
+        <input type="date" id="pc-next">
+      </div>
+      <div class="row">
+        <label>Rental income ($)</label>
+        <input type="number" id="r-amt" min="0" step="50">
+        <label>Day of month</label>
+        <input type="number" id="r-day" min="1" max="28" style="width:70px;">
+      </div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-title">Recurring bills (confirmed + manual)</div>
+    <div class="card">
+      <label class="hint" style="display:block;margin-bottom:8px;"><input type="checkbox" id="show-all-streams" onchange="renderBillsUi()"> Show all synced streams (audit)</label>
+      <div class="th grid-bills"><div>Day</div><div>Description</div><div>Amount</div><div></div></div>
+      <div id="bills-list"></div>
+      <button class="btn" style="margin-top:10px;" onclick="addManualBill()">+ Add manual bill</button>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-title">Savings goals</div>
+    <div class="card" id="goals-list"></div>
+    <button class="btn" style="margin-top:10px;" onclick="addGoal()">+ Add goal</button>
+  </div>
+
+  <div class="sec">
+    <div class="sec-title">Planned credit card payments</div>
+    <div class="card">
+      <div class="th grid-cc"><div>Date</div><div>Note</div><div>Amount</div><div></div></div>
+      <div id="cc-list"></div>
+      <button class="btn" style="margin-top:10px;" onclick="addCC()">+ Add payment</button>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-title">Project through date</div>
+    <div class="card">
+      <div class="row">
+        <label>Show timeline through</label>
+        <input type="date" id="tgt">
+        <button class="btn btn-dark" onclick="calc()">Calculate</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="results">
+    <hr class="divider">
+    <div class="sec">
+      <div class="sec-title">Summary</div>
+      <div class="metric-grid" id="mg"></div>
+    </div>
+    <div class="sec">
+      <div class="sec-title">Goal guidance</div>
+      <div id="goal-results"></div>
+    </div>
+    <div class="sec">
+      <div class="sec-title">Pay windows</div>
+      <div id="wins"></div>
+    </div>
+    <div class="sec">
+      <div class="sec-title">Full timeline</div>
+      <div class="card">
+        <div class="tl-head"><div>Date</div><div>Description</div><div style="text-align:right">Amount</div><div style="text-align:right">Balance</div></div>
+        <div id="tl"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const f = n => '$' + Math.abs(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const fs = n => (n>=0?'+':'-')+f(n);
+const ds = s => new Date(s+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'});
+
+let state = {
+  balance: 2000, buffer: 500,
+  income: { paycheck_amount: 2200, paycheck_next: null, rental_amount: 900, rental_day: 5 },
+  manual_bills: [],
+  cc_payments: [],
+  streams: {},
+  goals: [],
+  project_through: null,
+};
+let manualBills = [];
+let ccs = [];
+let streamsMap = {};
+let goals = [];
+
+async function api(path, opts={}) {
+  const r = await fetch(path, { credentials: 'same-origin', headers: {'Content-Type':'application/json', ...opts.headers}, ...opts });
+  if (r.status === 401) { document.getElementById('login-overlay').classList.remove('hide'); throw new Error('auth'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || r.statusText);
+  return j;
+}
+
+async function boot() {
+  try {
+    const me = await api('/api/me');
+    if (!me.authenticated) return;
+    document.getElementById('login-overlay').classList.add('hide');
+    await loadState();
+  } catch (e) {}
+  setDefaultDates();
+}
+
+async function doLogin() {
+  const pw = document.getElementById('login-pw').value;
+  try {
+    await api('/api/login', { method: 'POST', body: JSON.stringify({ password: pw }) });
+    document.getElementById('login-overlay').classList.add('hide');
+    await loadState();
+  } catch (e) {
+    document.getElementById('login-err').textContent = 'Invalid password';
+  }
+}
+
+async function doLogout() {
+  await api('/api/logout', { method: 'POST' });
+  location.reload();
+}
+
+async function loadState() {
+  const res = await api('/api/state');
+  state = res.data;
+  streamsMap = state.streams || {};
+  manualBills = state.manual_bills || [];
+  ccs = state.cc_payments || [];
+  goals = state.goals || [];
+  document.getElementById('bal').value = state.balance ?? 2000;
+  document.getElementById('buf').value = state.buffer ?? 500;
+  document.getElementById('pc-amt').value = state.income?.paycheck_amount ?? 2200;
+  document.getElementById('pc-next').value = state.income?.paycheck_next || '';
+  document.getElementById('r-amt').value = state.income?.rental_amount ?? 900;
+  document.getElementById('r-day').value = state.income?.rental_day ?? 5;
+  if (state.project_through) document.getElementById('tgt').value = state.project_through;
+  document.getElementById('btn-connect').style.display = res.plaid_configured ? '' : 'none';
+  updateReviewBanner(res.needs_review_count);
+  renderReview();
+  renderBillsUi();
+  renderCC();
+  renderGoals();
+}
+
+async function saveState() {
+  pullForm();
+  state.manual_bills = manualBills;
+  state.cc_payments = ccs;
+  state.goals = goals;
+  state.streams = streamsMap;
+  await api('/api/state', { method: 'PUT', body: JSON.stringify({ data: state }) });
+}
+
+function pullForm() {
+  state.balance = parseFloat(document.getElementById('bal').value) || 0;
+  state.buffer = parseFloat(document.getElementById('buf').value) || 0;
+  state.income.paycheck_amount = parseFloat(document.getElementById('pc-amt').value) || 0;
+  state.income.paycheck_next = document.getElementById('pc-next').value || null;
+  state.income.rental_amount = parseFloat(document.getElementById('r-amt').value) || 0;
+  state.income.rental_day = parseInt(document.getElementById('r-day').value) || 5;
+  state.project_through = document.getElementById('tgt').value || null;
+}
+
+function setDefaultDates() {
+  const t = new Date(); t.setHours(0,0,0,0);
+  if (!document.getElementById('pc-next').value) {
+    const daysToWed = (3 - t.getDay() + 7) % 7 || 7;
+    const nw = new Date(t); nw.setDate(t.getDate() + daysToWed);
+    document.getElementById('pc-next').value = nw.toISOString().slice(0,10);
+  }
+  if (!document.getElementById('tgt').value) {
+    const tgt = new Date(t); tgt.setDate(t.getDate() + 60);
+    document.getElementById('tgt').value = tgt.toISOString().slice(0,10);
+  }
+}
+
+function updateReviewBanner(n) {
+  document.getElementById('review-count').textContent = n;
+  document.getElementById('review-banner').classList.toggle('show', n > 0);
+}
+
+function openReview() {
+  document.getElementById('review-section').classList.add('open');
+  document.getElementById('review-section').scrollIntoView({ behavior: 'smooth' });
+}
+
+function streamList() {
+  return Object.values(streamsMap);
+}
+
+function renderReview() {
+  const el = document.getElementById('review-list');
+  const pending = streamList().filter(s => s.needs_review);
+  if (!pending.length) { el.innerHTML = '<p class="hint">No streams waiting for review.</p>'; return; }
+  el.innerHTML = pending.map(s => `
+    <div class="review-card ${s.updated_from_bank ? 'updated' : ''}">
+      <strong>${esc(s.merchant_name || s.description)}</strong>
+      <span class="tag">${s.direction}</span>
+      ${s.updated_from_bank ? '<span class="tag" style="background:#fef9c3">Updated from bank</span>' : ''}
+      <div class="hint">${f(s.amount)} last (avg ${f(s.average_amount)}) · ${s.frequency} · next ${s.next_date || '—'} · ${s.category || ''} · ${s.plaid_status || ''}</div>
+      ${s.suggested_role ? `<div class="hint">Suggested: ${s.suggested_role}</div>` : ''}
+      <div class="review-actions">
+        <button class="btn btn-sm" onclick="classify('${s.stream_id}','bill')">Confirm bill</button>
+        <button class="btn btn-sm" onclick="classify('${s.stream_id}','income')">Confirm income</button>
+        <button class="btn btn-sm" onclick="dismiss('${s.stream_id}',false)">Not a bill</button>
+        <button class="btn btn-sm" onclick="dismiss('${s.stream_id}',true)">Not a bill + block merchant</button>
+        ${s.updated_from_bank ? `<button class="btn btn-sm" onclick="ack('${s.stream_id}')">Acknowledge update</button>` : ''}
+      </div>
+    </div>`).join('');
+}
+
+function esc(s) { return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+
+async function classify(id, role) {
+  const res = await api(`/api/streams/${id}`, { method: 'PATCH', body: JSON.stringify({ role }) });
+  streamsMap[id] = res.stream;
+  updateReviewBanner(res.needs_review_count);
+  renderReview(); renderBillsUi();
+  await saveState();
+}
+
+async function dismiss(id, block) {
+  const res = await api(`/api/streams/${id}`, { method: 'PATCH', body: JSON.stringify({ role: 'not_recurring', block_merchant: block }) });
+  streamsMap[id] = res.stream;
+  updateReviewBanner(res.needs_review_count);
+  renderReview(); renderBillsUi();
+  await saveState();
+}
+
+async function ack(id) {
+  const res = await api(`/api/streams/${id}`, { method: 'PATCH', body: JSON.stringify({ acknowledge_update: true }) });
+  streamsMap[id] = res.stream;
+  updateReviewBanner(res.needs_review_count);
+  renderReview();
+}
+
+function renderBillsUi() {
+  const showAll = document.getElementById('show-all-streams').checked;
+  const confirmed = streamList().filter(s => s.role === 'bill' && s.review_status === 'confirmed');
+  const rows = [...manualBills.map((b,i) => ({ kind:'manual', i, b }))];
+  for (const s of confirmed) {
+    const day = s.next_date ? (s.next_date+'').slice(8,10).replace(/^0/,'') : 1;
+    rows.push({ kind:'stream', s, day: parseInt(day)||1, desc: s.merchant_name||s.description, amt: s.amount });
+  }
+  if (showAll) {
+    for (const s of streamList()) {
+      if (s.role === 'bill' && s.review_status === 'confirmed') continue;
+      rows.push({ kind:'audit', s, day: '—', desc: `[${s.role}/${s.review_status}] ${s.merchant_name||s.description}`, amt: s.amount });
+    }
+  }
+  document.getElementById('bills-list').innerHTML = rows.map(r => {
+    if (r.kind === 'manual') return manualRow(r.i, r.b);
+    if (r.kind === 'audit') return `<div class="grid-bills hint" style="opacity:.85"><div>—</div><div>${esc(r.desc)}</div><div>${f(r.amt)}</div><div></div></div>`;
+    return `<div class="grid-bills"><div>${r.day}</div><div>${esc(r.desc)} <span class="tag">bank</span></div><div>${f(r.amt)}</div><div></div></div>`;
+  }).join('');
+}
+
+function manualRow(i, b) {
+  return `<div class="grid-bills">
+    <input type="number" min="1" max="31" value="${b.day}" onchange="manualBills[${i}].day=+this.value;saveState()">
+    <input type="text" value="${esc(b.desc)}" onchange="manualBills[${i}].desc=this.value;saveState()">
+    <input type="number" min="0" step="0.01" value="${b.amt}" onchange="manualBills[${i}].amt=+this.value;saveState()">
+    <button class="rm" onclick="manualBills.splice(${i},1);renderBillsUi();saveState()">×</button>
+  </div>`;
+}
+
+function addManualBill() {
+  manualBills.push({ id: crypto.randomUUID(), day: 1, desc: '', amt: 0 });
+  renderBillsUi();
+}
+
+function renderCC() {
+  document.getElementById('cc-list').innerHTML = ccs.map((p,i) => `
+    <div class="grid-cc">
+      <input type="date" value="${p.date||''}" onchange="ccs[${i}].date=this.value;saveState()">
+      <input type="text" value="${esc(p.note)}" placeholder="Card" onchange="ccs[${i}].note=this.value;saveState()">
+      <input type="number" min="0" step="0.01" value="${p.amt}" onchange="ccs[${i}].amt=+this.value;saveState()">
+      <button class="rm" onclick="ccs.splice(${i},1);renderCC();saveState()">×</button>
+    </div>`).join('');
+}
+
+function addCC() {
+  const t = new Date();
+  ccs.push({ date: t.toISOString().slice(0,10), note: '', amt: 0 });
+  renderCC();
+}
+
+function renderGoals() {
+  document.getElementById('goals-list').innerHTML = goals.map((g,i) => `
+    <div class="row" style="align-items:flex-start;border-bottom:1px solid #eee;padding-bottom:10px;margin-bottom:10px;">
+      <div style="flex:1;display:grid;gap:8px;">
+        <input type="text" value="${esc(g.name)}" placeholder="Goal name" onchange="goals[${i}].name=this.value">
+        <div class="row">
+          <label>Target $</label><input type="number" value="${g.target_amount}" onchange="goals[${i}].target_amount=+this.value">
+          <label>Saved $</label><input type="number" value="${g.saved_so_far}" onchange="goals[${i}].saved_so_far=+this.value">
+        </div>
+        <div class="row">
+          <label>By</label><input type="date" value="${g.target_date}" onchange="goals[${i}].target_date=this.value">
+          <label>Rhythm</label>
+          <select onchange="goals[${i}].rhythm=this.value">
+            <option value="payday" ${g.rhythm==='payday'?'selected':''}>Each payday</option>
+            <option value="monthly_day" ${g.rhythm==='monthly_day'?'selected':''}>Monthly day</option>
+          </select>
+        </div>
+        <div class="row">
+          <label>Planned $/transfer</label>
+          <input type="number" step="0.01" value="${g.planned_contribution ?? ''}" placeholder="auto" onchange="goals[${i}].planned_contribution=this.value?+this.value:null">
+        </div>
+      </div>
+      <button class="rm" onclick="goals.splice(${i},1);renderGoals();saveState()">×</button>
+    </div>`).join('') || '<p class="hint">No goals yet.</p>';
+}
+
+function addGoal() {
+  const t = new Date(); t.setDate(t.getDate() + 120);
+  goals.push({ id: crypto.randomUUID(), name: 'Savings', target_amount: 1000, saved_so_far: 0, target_date: t.toISOString().slice(0,10), rhythm: 'payday', monthly_day: 1, planned_contribution: null, active: true });
+  renderGoals();
+}
+
+async function connectBank() {
+  const { link_token } = await api('/api/plaid/link-token', { method: 'POST' });
+  const handler = Plaid.create({
+    token: link_token,
+    onSuccess: async (public_token) => {
+      await api('/api/plaid/exchange', { method: 'POST', body: JSON.stringify({ public_token }) });
+      document.getElementById('sync-status').textContent = 'Bank connected. Run Sync.';
+    },
+  });
+  handler.open();
+}
+
+async function syncBank() {
+  document.getElementById('sync-status').textContent = 'Syncing…';
+  try {
+    const res = await api('/api/plaid/sync', { method: 'POST' });
+    state = res.data;
+    streamsMap = state.streams || {};
+    document.getElementById('bal').value = state.balance;
+    document.getElementById('pc-amt').value = state.income?.paycheck_amount ?? '';
+    document.getElementById('pc-next').value = state.income?.paycheck_next || '';
+    document.getElementById('r-amt').value = state.income?.rental_amount ?? '';
+    updateReviewBanner(res.needs_review_count);
+    renderReview(); renderBillsUi();
+    document.getElementById('sync-status').textContent = 'Sync complete.';
+    openReview();
+    await saveState();
+  } catch (e) {
+    document.getElementById('sync-status').textContent = e.message;
+  }
+}
+
+async function calc() {
+  pullForm();
+  await saveState();
+  const body = {
+    balance: state.balance,
+    buffer: state.buffer,
+    income: state.income,
+    manual_bills: manualBills,
+    cc_payments: ccs,
+    streams: streamList(),
+    goals: goals.filter(g => g.active !== false),
+    project_through: document.getElementById('tgt').value,
+  };
+  const res = await api('/api/plan', { method: 'POST', body: JSON.stringify(body) });
+  const s = res.summary;
+  document.getElementById('mg').innerHTML = `
+    <div class="metric"><div class="metric-label">Balance on target date</div><div class="metric-value ${s.end_balance > s.buffer ? 'good' : 'bad'}">${f(s.end_balance)}</div></div>
+    <div class="metric"><div class="metric-label">Lowest balance</div><div class="metric-value ${s.min_balance > s.buffer ? 'good' : 'warn'}">${f(s.min_balance)}</div></div>
+    <div class="metric"><div class="metric-label">Buffer</div><div class="metric-value">${f(s.buffer)}</div></div>
+    <div class="metric"><div class="metric-label">CC planned</div><div class="metric-value">${f(s.total_cc)}</div></div>`;
+  document.getElementById('goal-results').innerHTML = (res.goals||[]).map(g => `
+    <div class="wb">
+      <strong>${esc(g.name)}</strong>
+      <div class="hint">Required ${f(g.required)} / Affordable ${f(g.affordable)} · Suggested ${f(g.suggested)}${g.gap > 0 ? ` · Gap ${f(g.gap)}` : ''}</div>
+    </div>`).join('') || '<p class="hint">Add a savings goal to see guidance.</p>';
+  document.getElementById('wins').innerHTML = res.windows.map(w => `
+    <div class="wb">
+      <div style="display:flex;justify-content:space-between;">
+        <span>${w.label}</span>
+        <span class="good">${f(w.safe_to_spend)} safe</span>
+      </div>
+      <div class="hint">Opening ${f(w.opening)} · bills ${f(w.bills)} · CC ${f(w.cc)} · savings ${f(w.savings)} · lookahead min ${f(w.lookahead_min)}</div>
+      ${w.note ? `<div class="hint" style="margin-top:6px;">${w.note.text}</div>` : ''}
+    </div>`).join('');
+  document.getElementById('tl').innerHTML = res.timeline.map(r => `
+    <div class="tl-row">
+      <div>${ds(r.date)}</div><div>${esc(r.desc)}</div>
+      <div style="text-align:right" class="${r.amt>=0?'good':'bad'}">${fs(r.amt)}</div>
+      <div style="text-align:right">${f(r.bal_after)}</div>
+    </div>`).join('');
+  document.getElementById('results').style.display = 'block';
+  document.getElementById('results').scrollIntoView({ behavior: 'smooth' });
+}
+
+if (!manualBills.length) {
+  manualBills = [
+    { id: crypto.randomUUID(), day: 2, desc: 'Rent / mortgage', amt: 859.70 },
+    { id: crypto.randomUUID(), day: 11, desc: 'Adobe', amt: 15.89 },
+  ];
+}
+boot();
+</script>
+</body>
+</html>

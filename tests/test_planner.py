@@ -1,0 +1,160 @@
+from datetime import date, timedelta
+
+from app.models import (
+    CcPayment,
+    IncomeConfig,
+    ManualBill,
+    PlanInput,
+    SavingsGoal,
+    StreamRecord,
+)
+from app.planner import (
+    affordable_contribution,
+    build_events,
+    compute_plan,
+    confirmed_streams,
+    required_contribution,
+)
+
+
+def _base_income() -> IncomeConfig:
+    nxt = (date.today() + timedelta(days=7)).isoformat()
+    return IncomeConfig(
+        paycheck_amount=2200,
+        paycheck_next=nxt,
+        rental_amount=900,
+        rental_day=5,
+    )
+
+
+def test_pending_stream_excluded_from_events():
+    today = date.today()
+    through = today + timedelta(days=60)
+    s = StreamRecord(
+        stream_id="x",
+        direction="outflow",
+        description="Gym",
+        amount=400,
+        frequency="monthly",
+        next_date=today + timedelta(days=10),
+        review_status="pending",
+        role="unclassified",
+    )
+    ev = build_events(today, through, _base_income(), [], [s], [])
+    assert not any(e.desc == "Gym" for e in ev)
+
+
+def test_confirmed_bill_in_events():
+    today = date.today()
+    through = today + timedelta(days=45)
+    s = StreamRecord(
+        stream_id="x",
+        direction="outflow",
+        description="Rent",
+        amount=859.7,
+        frequency="monthly",
+        next_date=today + timedelta(days=5),
+        review_status="confirmed",
+        role="bill",
+        needs_review=False,
+    )
+    ev = build_events(today, through, _base_income(), [], [s], [])
+    assert any(e.amt < 0 and "Rent" in e.desc for e in ev)
+
+
+def test_biweekly_bill():
+    today = date.today()
+    through = today + timedelta(days=30)
+    anchor = today + timedelta(days=3)
+    s = StreamRecord(
+        stream_id="bw",
+        direction="outflow",
+        description="Sub",
+        amount=15,
+        frequency="biweekly",
+        next_date=anchor,
+        review_status="confirmed",
+        role="bill",
+        needs_review=False,
+    )
+    ev = build_events(today, through, _base_income(), [], [s], [])
+    assert len([e for e in ev if e.desc == "Sub"]) >= 2
+
+
+def test_savings_required():
+    today = date.today()
+    goal = SavingsGoal(
+        id="g1",
+        name="Emergency",
+        target_amount=1000,
+        saved_so_far=0,
+        target_date=(today + timedelta(days=90)).isoformat(),
+        rhythm="payday",
+    )
+    req = required_contribution(goal, today, _base_income())
+    assert req > 0
+    assert req < 1000
+
+
+def test_affordable_less_than_required_when_tight():
+    today = date.today()
+    bills = [
+        ManualBill(id="1", day=(today + timedelta(days=2)).day, desc="Rent", amt=2500)
+    ]
+    streams = []
+    goal = SavingsGoal(
+        id="g1",
+        name="Big",
+        target_amount=5000,
+        saved_so_far=0,
+        target_date=(today + timedelta(days=60)).isoformat(),
+        rhythm="payday",
+    )
+    inp = PlanInput(
+        balance=1500,
+        buffer=500,
+        income=_base_income(),
+        manual_bills=bills,
+        cc_payments=[],
+        streams=streams,
+        goals=[goal],
+        project_through=(today + timedelta(days=45)).isoformat(),
+    )
+    aff = affordable_contribution(goal, inp, today)
+    req = required_contribution(goal, today, inp.income)
+    assert aff <= req
+
+
+def test_compute_plan_returns_windows():
+    today = date.today()
+    inp = PlanInput(
+        balance=2000,
+        buffer=500,
+        income=_base_income(),
+        manual_bills=[ManualBill(id="1", day=15, desc="Utilities", amt=100)],
+        cc_payments=[],
+        streams=[],
+        goals=[],
+        project_through=(today + timedelta(days=40)).isoformat(),
+    )
+    out = compute_plan(inp)
+    assert "windows" in out and len(out["windows"]) >= 1
+    assert out["summary"]["end_balance"] != 0
+
+
+def test_confirmed_streams_filter():
+    a = StreamRecord(
+        stream_id="1",
+        direction="outflow",
+        review_status="confirmed",
+        role="bill",
+        is_active=True,
+    )
+    b = StreamRecord(
+        stream_id="2",
+        direction="outflow",
+        review_status="pending",
+        role="unclassified",
+        is_active=True,
+    )
+    assert len(confirmed_streams([a, b])) == 1

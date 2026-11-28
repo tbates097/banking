@@ -1,0 +1,189 @@
+from __future__ import annotations
+
+import secrets
+import uuid
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from app.auth import (
+    clear_session,
+    read_session,
+    require_auth,
+    set_session,
+)
+from app.config import get_settings
+from app.models import AppData, PlanInput
+from app.planner import compute_plan
+from app.plaid_sync import (
+    create_link_token,
+    exchange_public_token,
+    store_token,
+    sync_from_plaid,
+)
+from app.stream_review import apply_stream_patch, needs_review_count
+from app.store import load_app_data_flexible, save_app_data_flexible
+
+STATIC = Path(__file__).parent / "static"
+
+app = FastAPI(title="Cash Flow Planner")
+
+if STATIC.exists():
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+class LoginBody(BaseModel):
+    password: str
+
+
+class StateBody(BaseModel):
+    data: dict[str, Any]
+
+
+class ExchangeBody(BaseModel):
+    public_token: str
+
+
+class StreamPatch(BaseModel):
+    role: str | None = None
+    acknowledge_update: bool | None = None
+    block_merchant: bool | None = None
+    override: dict[str, Any] | None = None
+
+
+@app.get("/")
+def index():
+    html = STATIC / "index.html"
+    if html.exists():
+        return FileResponse(html)
+    return JSONResponse({"message": "UI not found"})
+
+
+@app.post("/api/login")
+def login(body: LoginBody, response: Response):
+    settings = get_settings()
+    if not secrets.compare_digest(body.password, settings.app_password):
+        raise HTTPException(status_code=401, detail="Invalid password")
+    set_session(response, {"authenticated": True})
+    return {"ok": True}
+
+
+@app.post("/api/logout")
+def logout(response: Response):
+    clear_session(response)
+    return {"ok": True}
+
+
+@app.get("/api/me")
+def me(request: Request):
+    sess = read_session(request)
+    return {"authenticated": bool(sess and sess.get("authenticated"))}
+
+
+def _auth(request: Request) -> None:
+    require_auth(request)
+
+
+@app.get("/api/state")
+def get_state(request: Request):
+    _auth(request)
+    data = load_app_data_flexible()
+    return {
+        "data": data.model_dump(mode="json"),
+        "needs_review_count": needs_review_count(data),
+        "plaid_configured": get_settings().plaid_configured,
+    }
+
+
+@app.put("/api/state")
+def put_state(body: StateBody, request: Request):
+    _auth(request)
+    data = AppData.model_validate(body.data)
+    save_app_data_flexible(data)
+    return {"ok": True}
+
+
+@app.get("/api/streams")
+def list_streams(request: Request):
+    _auth(request)
+    data = load_app_data_flexible()
+    streams = [s.model_dump(mode="json") for s in data.streams.values()]
+    streams.sort(key=lambda s: (not s["needs_review"], s.get("description", "")))
+    return {
+        "streams": streams,
+        "needs_review_count": needs_review_count(data),
+        "merchant_blocklist": data.merchant_blocklist,
+    }
+
+
+@app.patch("/api/streams/{stream_id}")
+def patch_stream(stream_id: str, body: StreamPatch, request: Request):
+    _auth(request)
+    data = load_app_data_flexible()
+    try:
+        rec = apply_stream_patch(
+            data,
+            stream_id,
+            body.model_dump(exclude_none=True),
+        )
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Stream not found")
+    save_app_data_flexible(data)
+    return {
+        "stream": rec.model_dump(mode="json"),
+        "needs_review_count": needs_review_count(data),
+    }
+
+
+@app.post("/api/plaid/link-token")
+def plaid_link_token(request: Request):
+    _auth(request)
+    if not get_settings().plaid_configured:
+        raise HTTPException(status_code=400, detail="Plaid not configured")
+    return {"link_token": create_link_token()}
+
+
+@app.post("/api/plaid/exchange")
+def plaid_exchange(body: ExchangeBody, request: Request):
+    _auth(request)
+    access, item_id = exchange_public_token(body.public_token)
+    data = load_app_data_flexible()
+    data = store_token(data, access, item_id)
+    save_app_data_flexible(data)
+    return {"ok": True, "item_id": item_id}
+
+
+@app.post("/api/plaid/sync")
+def plaid_sync(request: Request):
+    _auth(request)
+    data = load_app_data_flexible()
+    try:
+        data = sync_from_plaid(data)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    save_app_data_flexible(data)
+    return {
+        "ok": True,
+        "needs_review_count": needs_review_count(data),
+        "data": data.model_dump(mode="json"),
+    }
+
+
+@app.post("/api/plan")
+def plan(body: PlanInput, request: Request):
+    _auth(request)
+    try:
+        result = compute_plan(body)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return result
+
+
+@app.post("/api/goals")
+def add_goal(request: Request):
+    _auth(request)
+    return {"id": str(uuid.uuid4())}

@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any
+
+from cryptography.fernet import Fernet, InvalidToken
+
+from app.config import get_settings
+from app.models import AppData
+
+log = logging.getLogger(__name__)
+
+DEFAULT_ID = "default"
+
+
+def _fernet() -> Fernet | None:
+    key = get_settings().token_fernet_key.strip()
+    if not key:
+        return None
+    return Fernet(key.encode() if isinstance(key, str) else key)
+
+
+def encrypt_token(plain: str) -> str:
+    f = _fernet()
+    if not f:
+        return plain
+    return f.encrypt(plain.encode()).decode()
+
+
+def decrypt_token(cipher: str) -> str:
+    f = _fernet()
+    if not f:
+        return cipher
+    try:
+        return f.decrypt(cipher.encode()).decode()
+    except InvalidToken:
+        log.warning("Could not decrypt Plaid token")
+        return ""
+
+
+def _connect():
+    import psycopg
+
+    return psycopg.connect(get_settings().database_url)
+
+
+def ensure_table() -> None:
+    if not get_settings().db_configured:
+        return
+    with _connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS app_state (
+                    id TEXT PRIMARY KEY DEFAULT 'default',
+                    payload BYTEA NOT NULL,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+                """
+            )
+        conn.commit()
+
+
+def load_app_data() -> AppData:
+    settings = get_settings()
+    if not settings.db_configured:
+        return AppData()
+    ensure_table()
+    with _connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT payload FROM app_state WHERE id = %s", (DEFAULT_ID,)
+            )
+            row = cur.fetchone()
+    if not row:
+        return AppData()
+    raw = row[0]
+    if isinstance(raw, memoryview):
+        raw = raw.tobytes()
+    data = json.loads(raw.decode("utf-8"))
+    return AppData.model_validate(data)
+
+
+def save_app_data(data: AppData) -> None:
+    if not get_settings().db_configured:
+        raise RuntimeError("DATABASE_URL is not configured")
+    ensure_table()
+    payload = data.model_dump(mode="json")
+    blob = json.dumps(payload).encode("utf-8")
+    with _connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO app_state (id, payload, updated_at)
+                VALUES (%s, %s, NOW())
+                ON CONFLICT (id) DO UPDATE
+                SET payload = EXCLUDED.payload, updated_at = NOW()
+                """,
+                (DEFAULT_ID, blob),
+            )
+        conn.commit()
+
+
+_memory: AppData | None = None
+
+
+def load_app_data_flexible() -> AppData:
+    global _memory
+    if get_settings().db_configured:
+        return load_app_data()
+    if _memory is None:
+        _memory = AppData()
+    return _memory.model_copy(deep=True)
+
+
+def save_app_data_flexible(data: AppData) -> None:
+    global _memory
+    if get_settings().db_configured:
+        save_app_data(data)
+    else:
+        _memory = data.model_copy(deep=True)

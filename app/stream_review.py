@@ -1,0 +1,229 @@
+from __future__ import annotations
+
+import re
+from datetime import date
+from typing import Any
+
+from app.models import AppData, StreamOverride, StreamRecord
+
+SUGGEST_BILL_PRIMARY = {
+    "RENT_AND_UTILITIES",
+    "LOAN_PAYMENTS",
+    "BILLS_AND_UTILITIES",
+}
+SUGGEST_INCOME_PRIMARY = {"INCOME"}
+DISMISS_PFC = {"FOOD_AND_DRINK", "GAS", "GENERAL_MERCHANDISE", "ENTERTAINMENT"}
+
+
+def normalize_merchant(name: str | None) -> str:
+    if not name:
+        return ""
+    s = name.lower().strip()
+    s = re.sub(r"[^a-z0-9]+", " ", s)
+    return s.strip()
+
+
+def pfc_primary(category: str | None) -> str:
+    if not category:
+        return ""
+    return category.split("/")[0].upper().replace(" ", "_")
+
+
+def suggest_role(
+    direction: str,
+    category: str | None,
+    merchant: str | None,
+    blocklist: list[str],
+) -> str | None:
+    norm = normalize_merchant(merchant)
+    if norm and any(norm == b or norm.startswith(b) for b in blocklist):
+        return "not_recurring"
+    primary = pfc_primary(category)
+    if direction == "outflow":
+        if any(p in primary for p in SUGGEST_BILL_PRIMARY):
+            return "bill"
+        if any(p in primary for p in DISMISS_PFC):
+            return "not_recurring"
+    if direction == "inflow" and "INCOME" in primary:
+        return "income"
+    return None
+
+
+def plaid_stream_to_record(raw: dict[str, Any], direction: str) -> StreamRecord:
+    def amt(obj: dict | None) -> float:
+        if not obj:
+            return 0.0
+        return float(obj.get("amount", 0) or 0)
+
+    freq = (raw.get("frequency") or "unknown").lower()
+    mapping = {
+        "weekly": "weekly",
+        "biweekly": "biweekly",
+        "semi_monthly": "semi_monthly",
+        "monthly": "monthly",
+        "annually": "annually",
+    }
+    cadence = mapping.get(freq, "unknown")
+    pfc = raw.get("personal_finance_category") or {}
+    cat = pfc.get("detailed") or (
+        "/".join(raw.get("category") or []) if raw.get("category") else None
+    )
+    nd = raw.get("predicted_next_date") or raw.get("last_date")
+    next_d = date.fromisoformat(nd[:10]) if nd else None
+    last_d = raw.get("last_date")
+    last_date = date.fromisoformat(last_d[:10]) if last_d else None
+    return StreamRecord(
+        stream_id=raw["stream_id"],
+        direction=direction,  # type: ignore[arg-type]
+        description=raw.get("description") or "",
+        merchant_name=raw.get("merchant_name"),
+        amount=abs(amt(raw.get("last_amount")) or amt(raw.get("average_amount"))),
+        average_amount=abs(amt(raw.get("average_amount"))),
+        frequency=cadence,  # type: ignore[arg-type]
+        next_date=next_d,
+        last_date=last_date,
+        category=cat,
+        plaid_status=raw.get("status"),
+        is_active=bool(raw.get("is_active", True)),
+        role="unclassified",
+        review_status="pending",
+        needs_review=True,
+    )
+
+
+def merge_stream(
+    existing: StreamRecord | None,
+    incoming: StreamRecord,
+    blocklist: list[str],
+) -> StreamRecord:
+    if existing:
+        inc = incoming
+        merged = existing.model_copy(deep=True)
+        merged.description = inc.description or merged.description
+        merged.merchant_name = inc.merchant_name or merged.merchant_name
+        merged.category = inc.category or merged.category
+        merged.plaid_status = inc.plaid_status
+        merged.is_active = inc.is_active
+        merged.average_amount = inc.average_amount
+        if merged.override.amount is None:
+            new_amt = inc.amount
+        else:
+            new_amt = merged.override.amount
+        bank_amt = inc.amount
+        merged.amount = bank_amt
+        if merged.override.next_date is None:
+            merged.next_date = inc.next_date
+        else:
+            merged.next_date = merged.override.next_date
+        if merged.override.cadence is None:
+            merged.frequency = inc.frequency
+        if (
+            merged.review_status == "confirmed"
+            and merged.role in ("bill", "income")
+            and abs(bank_amt - (existing.amount or 0)) > 0.01
+            and not merged.override.acknowledged_update
+        ):
+            merged.updated_from_bank = True
+            merged.needs_review = True
+        elif merged.review_status == "confirmed":
+            merged.needs_review = False
+        if merged.role in ("not_recurring", "ignored"):
+            merged.needs_review = False
+        return merged
+
+    rec = incoming
+    status = (rec.plaid_status or "").upper()
+    if not rec.is_active or status == "TOMBSTONED":
+        rec.role = "ignored"
+        rec.review_status = "confirmed"
+        rec.needs_review = False
+        return rec
+
+    blocked = suggest_role(
+        rec.direction, rec.category, rec.merchant_name, blocklist
+    )
+    if blocked == "not_recurring":
+        rec.role = "not_recurring"
+        rec.review_status = "confirmed"
+        rec.needs_review = False
+        return rec
+
+    suggestion = suggest_role(
+        rec.direction, rec.category, rec.merchant_name, blocklist
+    )
+    if suggestion:
+        rec.suggested_role = suggestion  # type: ignore[assignment]
+        rec.review_status = "auto_suggested"
+    else:
+        rec.review_status = "pending"
+    rec.role = "unclassified"
+    rec.needs_review = True
+    return rec
+
+
+def merge_plaid_streams(
+    data: AppData,
+    inflows: list[dict[str, Any]],
+    outflows: list[dict[str, Any]],
+) -> AppData:
+    seen: set[str] = set()
+    for raw in outflows:
+        sid = raw["stream_id"]
+        seen.add(sid)
+        inc = plaid_stream_to_record(raw, "outflow")
+        data.streams[sid] = merge_stream(
+            data.streams.get(sid), inc, data.merchant_blocklist
+        )
+    for raw in inflows:
+        sid = raw["stream_id"]
+        seen.add(sid)
+        inc = plaid_stream_to_record(raw, "inflow")
+        data.streams[sid] = merge_stream(
+            data.streams.get(sid), inc, data.merchant_blocklist
+        )
+    for sid, rec in list(data.streams.items()):
+        if sid not in seen and rec.plaid_status:
+            if rec.role not in ("not_recurring", "ignored"):
+                rec.is_active = False
+    return data
+
+
+def needs_review_count(data: AppData) -> int:
+    return sum(1 for s in data.streams.values() if s.needs_review)
+
+
+def apply_stream_patch(
+    data: AppData,
+    stream_id: str,
+    body: dict[str, Any],
+) -> StreamRecord:
+    if stream_id not in data.streams:
+        raise KeyError(stream_id)
+    rec = data.streams[stream_id]
+    role = body.get("role")
+    if role:
+        rec.role = role
+        rec.review_status = "confirmed"
+        rec.needs_review = False
+        rec.updated_from_bank = False
+        rec.override.acknowledged_update = True
+    if "acknowledge_update" in body and body["acknowledge_update"]:
+        rec.updated_from_bank = False
+        rec.needs_review = False
+        rec.override.acknowledged_update = True
+    ov = body.get("override") or {}
+    if ov:
+        if "amount" in ov:
+            rec.override.amount = ov["amount"]
+        if "next_date" in ov and ov["next_date"]:
+            rec.override.next_date = date.fromisoformat(ov["next_date"][:10])
+        if "cadence" in ov and ov["cadence"]:
+            rec.override.cadence = ov["cadence"]
+    if body.get("block_merchant"):
+        norm = normalize_merchant(rec.merchant_name or rec.description)
+        if norm and norm not in data.merchant_blocklist:
+            data.merchant_blocklist.append(norm)
+    if role == "not_recurring" and body.get("block_merchant"):
+        rec.role = "not_recurring"
+    data.streams[stream_id] = rec
+    return rec
