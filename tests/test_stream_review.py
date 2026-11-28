@@ -1,14 +1,37 @@
 from datetime import date
 
 from app.models import AppData, StreamRecord
+from datetime import date
+
 from app.stream_review import (
     apply_stream_patch,
     merge_plaid_streams,
     merge_stream,
     normalize_merchant,
     needs_review_count,
+    parse_plaid_date,
     plaid_stream_to_record,
 )
+
+
+def test_parse_plaid_date_object():
+    d = date(2025, 6, 15)
+    assert parse_plaid_date(d) == d
+    rec = plaid_stream_to_record(
+        {
+            "stream_id": "d1",
+            "description": "Test",
+            "frequency": "monthly",
+            "last_amount": {"amount": 10},
+            "average_amount": {"amount": 10},
+            "last_date": date(2025, 1, 1),
+            "predicted_next_date": date(2025, 2, 1),
+            "is_active": True,
+            "status": "MATURE",
+        },
+        "outflow",
+    )
+    assert rec.next_date == date(2025, 2, 1)
 
 
 def test_dismiss_persists():

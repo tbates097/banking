@@ -205,9 +205,15 @@ let goals = [];
 
 async function api(path, opts={}) {
   const r = await fetch(path, { credentials: 'same-origin', headers: {'Content-Type':'application/json', ...opts.headers}, ...opts });
-  if (r.status === 401) { document.getElementById('login-overlay').classList.remove('hide'); throw new Error('auth'); }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.detail || r.statusText);
+  if (r.status === 401 && path !== '/api/login') {
+    document.getElementById('login-overlay').classList.remove('hide');
+    throw new Error('auth');
+  }
+  if (!r.ok) {
+    const detail = j.detail;
+    throw new Error(typeof detail === 'string' ? detail : (detail ? JSON.stringify(detail) : r.statusText));
+  }
   return j;
 }
 
@@ -228,7 +234,7 @@ async function doLogin() {
     document.getElementById('login-overlay').classList.add('hide');
     await loadState();
   } catch (e) {
-    document.getElementById('login-err').textContent = 'Invalid password';
+    document.getElementById('login-err').textContent = e.message || 'Login failed';
   }
 }
 

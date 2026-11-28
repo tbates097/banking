@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 from app.models import AppData, StreamOverride, StreamRecord
@@ -21,6 +21,18 @@ def normalize_merchant(name: str | None) -> str:
     s = name.lower().strip()
     s = re.sub(r"[^a-z0-9]+", " ", s)
     return s.strip()
+
+
+def parse_plaid_date(value: object) -> date | None:
+    if value is None:
+        return None
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, str):
+        return date.fromisoformat(value[:10])
+    return None
 
 
 def pfc_primary(category: str | None) -> str:
@@ -50,10 +62,14 @@ def suggest_role(
 
 
 def plaid_stream_to_record(raw: dict[str, Any], direction: str) -> StreamRecord:
-    def amt(obj: dict | None) -> float:
-        if not obj:
+    def amt(obj: object) -> float:
+        if obj is None:
             return 0.0
-        return float(obj.get("amount", 0) or 0)
+        if isinstance(obj, (int, float)):
+            return float(obj)
+        if isinstance(obj, dict):
+            return float(obj.get("amount", 0) or 0)
+        return 0.0
 
     freq = (raw.get("frequency") or "unknown").lower()
     mapping = {
@@ -69,9 +85,8 @@ def plaid_stream_to_record(raw: dict[str, Any], direction: str) -> StreamRecord:
         "/".join(raw.get("category") or []) if raw.get("category") else None
     )
     nd = raw.get("predicted_next_date") or raw.get("last_date")
-    next_d = date.fromisoformat(nd[:10]) if nd else None
-    last_d = raw.get("last_date")
-    last_date = date.fromisoformat(last_d[:10]) if last_d else None
+    next_d = parse_plaid_date(nd)
+    last_date = parse_plaid_date(raw.get("last_date"))
     return StreamRecord(
         stream_id=raw["stream_id"],
         direction=direction,  # type: ignore[arg-type]
@@ -216,7 +231,7 @@ def apply_stream_patch(
         if "amount" in ov:
             rec.override.amount = ov["amount"]
         if "next_date" in ov and ov["next_date"]:
-            rec.override.next_date = date.fromisoformat(ov["next_date"][:10])
+            rec.override.next_date = parse_plaid_date(ov["next_date"])
         if "cadence" in ov and ov["cadence"]:
             rec.override.cadence = ov["cadence"]
     if body.get("block_merchant"):

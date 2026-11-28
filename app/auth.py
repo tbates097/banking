@@ -14,7 +14,18 @@ def _serializer() -> URLSafeTimedSerializer:
     return URLSafeTimedSerializer(get_settings().session_secret, salt="cfp-auth")
 
 
-def set_session(response: Response, data: dict[str, Any]) -> None:
+def _use_secure_cookie(request: Request | None) -> bool:
+    if request is not None:
+        if request.url.scheme == "https":
+            return True
+        if request.headers.get("x-forwarded-proto", "").split(",")[0].strip() == "https":
+            return True
+    return get_settings().app_origin.startswith("https")
+
+
+def set_session(
+    response: Response, data: dict[str, Any], request: Request | None = None
+) -> None:
     token = _serializer().dumps(data)
     response.set_cookie(
         SESSION_COOKIE,
@@ -22,7 +33,7 @@ def set_session(response: Response, data: dict[str, Any]) -> None:
         max_age=MAX_AGE,
         httponly=True,
         samesite="lax",
-        secure=get_settings().app_origin.startswith("https"),
+        secure=_use_secure_cookie(request),
     )
 
 

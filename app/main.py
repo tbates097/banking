@@ -16,7 +16,7 @@ from app.auth import (
     require_auth,
     set_session,
 )
-from app.config import get_settings
+from app.config import app_password_configured, get_settings
 from app.models import AppData, PlanInput
 from app.planner import compute_plan
 from app.plaid_sync import (
@@ -63,12 +63,25 @@ def index():
     return JSONResponse({"message": "UI not found"})
 
 
+def _passwords_match(attempt: str, expected: str) -> bool:
+    attempt = attempt.strip()
+    expected = expected.strip()
+    if len(attempt) != len(expected):
+        return False
+    return secrets.compare_digest(attempt, expected)
+
+
 @app.post("/api/login")
-def login(body: LoginBody, response: Response):
+def login(body: LoginBody, response: Response, request: Request):
     settings = get_settings()
-    if not secrets.compare_digest(body.password, settings.app_password):
-        raise HTTPException(status_code=401, detail="Invalid password")
-    set_session(response, {"authenticated": True})
+    if not _passwords_match(body.password, settings.app_password):
+        hint = (
+            "Password does not match APP_PASSWORD on the server."
+            if app_password_configured()
+            else "Wrong password. APP_PASSWORD may be unset: try changeme, or set APP_PASSWORD on Vercel (Production) and redeploy."
+        )
+        raise HTTPException(status_code=401, detail=hint)
+    set_session(response, {"authenticated": True}, request)
     return {"ok": True}
 
 
@@ -81,7 +94,10 @@ def logout(response: Response):
 @app.get("/api/me")
 def me(request: Request):
     sess = read_session(request)
-    return {"authenticated": bool(sess and sess.get("authenticated"))}
+    return {
+        "authenticated": bool(sess and sess.get("authenticated")),
+        "app_password_env_set": app_password_configured(),
+    }
 
 
 def _auth(request: Request) -> None:
