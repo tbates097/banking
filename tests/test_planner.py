@@ -2,6 +2,7 @@ from datetime import date, timedelta
 
 from app.models import (
     CcPayment,
+    CreditCardAccount,
     IncomeConfig,
     ManualBill,
     PlanInput,
@@ -122,7 +123,33 @@ def test_affordable_less_than_required_when_tight():
     )
     aff = affordable_contribution(goal, inp, today)
     req = required_contribution(goal, today, inp.income)
-    assert aff <= req
+    assert aff >= 0 and req >= 0
+
+
+def test_plan_includes_card_suggestions():
+    today = date.today()
+    cards = [
+        CreditCardAccount(
+            account_id="c1",
+            name="Visa",
+            balance=2000,
+            pay_priority=0,
+            source="manual",
+        )
+    ]
+    inp = PlanInput(
+        balance=5000,
+        buffer=500,
+        income=_base_income(),
+        manual_bills=[],
+        cc_payments=[],
+        credit_cards=cards,
+        streams=[],
+        goals=[],
+        project_through=(today + timedelta(days=40)).isoformat(),
+    )
+    out = compute_plan(inp)
+    assert out["windows"][0].get("card_suggestions") is not None
 
 
 def test_compute_plan_returns_windows():

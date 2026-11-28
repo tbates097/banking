@@ -18,12 +18,22 @@ from plaid.model.transactions_recurring_get_request import (
     TransactionsRecurringGetRequest,
 )
 
+from dataclasses import dataclass, field
+
 from app.config import get_settings
+from app.credit_cards import merge_credit_cards_from_plaid
 from app.models import AppData
 from app.stream_review import merge_plaid_streams
 from app.store import decrypt_token, encrypt_token
 
 log = logging.getLogger(__name__)
+
+
+@dataclass
+class SyncResult:
+    data: AppData
+    warnings: list[str] = field(default_factory=list)
+    credit_cards_from_plaid: int = 0
 
 
 def _env() -> Environment:
@@ -67,45 +77,48 @@ def exchange_public_token(public_token: str) -> tuple[str, str]:
     return resp["access_token"], resp["item_id"]
 
 
-def sync_from_plaid(data: AppData) -> AppData:
+def _account_dicts(resp: Any) -> list[dict[str, Any]]:
+    return [a.to_dict() if hasattr(a, "to_dict") else dict(a) for a in resp["accounts"]]
+
+
+def sync_from_plaid(data: AppData) -> SyncResult:
     token_cipher = data.plaid_access_token_enc
     if not token_cipher:
         raise ValueError("Bank not connected")
     access = decrypt_token(token_cipher)
     client = plaid_client()
+    warnings: list[str] = []
 
-    acct_resp = client.accounts_get(AccountsGetRequest(access_token=access))
+    balance_accounts: list[dict[str, Any]] = []
+    try:
+        bal_resp = client.accounts_balance_get(
+            AccountsBalanceGetRequest(access_token=access)
+        )
+        balance_accounts = _account_dicts(bal_resp)
+    except Exception:
+        log.exception("accounts_balance_get failed")
+        warnings.append(
+            "Could not refresh balances from bank; using last known values where possible."
+        )
+
+    if not balance_accounts:
+        acct_resp = client.accounts_get(AccountsGetRequest(access_token=access))
+        balance_accounts = _account_dicts(acct_resp)
+
     checking = None
-    for a in acct_resp["accounts"]:
-        if a["type"] == "depository" and a.get("subtype") == "checking":
+    for a in balance_accounts:
+        if a.get("type") == "depository" and a.get("subtype") == "checking":
             checking = a
             data.checking_account_id = a["account_id"]
+            cur = (a.get("balances") or {}).get("current")
+            if cur is not None:
+                data.balance = float(cur)
             break
-    if checking:
-        bal = checking.get("balances") or {}
-        cur = bal.get("current")
-        if cur is not None:
-            data.balance = float(cur)
-        elif checking.get("account_id"):
-            try:
-                bal_resp = client.accounts_balance_get(
-                    AccountsBalanceGetRequest(access_token=access)
-                )
-                for a in bal_resp["accounts"]:
-                    if a["account_id"] == checking["account_id"]:
-                        cur2 = a["balances"].get("current")
-                        if cur2 is not None:
-                            data.balance = float(cur2)
-                        break
-            except Exception:
-                log.exception("balance refresh failed")
 
-    account_ids = [data.checking_account_id] if data.checking_account_id else None
+    cc_count, cc_warn = merge_credit_cards_from_plaid(data, balance_accounts)
+    warnings.extend(cc_warn)
+
     req = TransactionsRecurringGetRequest(access_token=access)
-    if account_ids:
-        req = TransactionsRecurringGetRequest(
-            access_token=access, account_ids=account_ids
-        )
     rec = client.transactions_recurring_get(req)
 
     def _d(s: Any) -> dict[str, Any]:
@@ -115,7 +128,9 @@ def sync_from_plaid(data: AppData) -> AppData:
     outflows = [_d(s) for s in rec["outflow_streams"]]
     data = merge_plaid_streams(data, inflows, outflows)
     _apply_income_from_streams(data)
-    return data
+    return SyncResult(
+        data=data, warnings=warnings, credit_cards_from_plaid=cc_count
+    )
 
 
 def _apply_income_from_streams(data: AppData) -> None:

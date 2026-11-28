@@ -141,8 +141,19 @@
   </div>
 
   <div class="sec">
+    <div class="sec-title">Credit card balances</div>
+    <div id="cc-plaid-banner" class="banner"></div>
+    <div class="card">
+      <p class="hint" style="margin-bottom:10px;">From Plaid when your bank shares them, or add cards manually. Suggestions use these balances with safe-to-spend each pay window.</p>
+      <div id="credit-cards-list"></div>
+      <button class="btn" style="margin-top:10px;" onclick="addManualCard()">+ Add card manually</button>
+    </div>
+  </div>
+
+  <div class="sec">
     <div class="sec-title">Planned credit card payments</div>
     <div class="card">
+      <p class="hint" style="margin-bottom:10px;">Payments you're committing to from checking. These reduce your running balance and affect safe-to-spend.</p>
       <div class="th grid-cc"><div>Date</div><div>Note</div><div>Amount</div><div></div></div>
       <div id="cc-list"></div>
       <button class="btn" style="margin-top:10px;" onclick="addCC()">+ Add payment</button>
@@ -200,6 +211,7 @@ let state = {
 };
 let manualBills = [];
 let ccs = [];
+let creditCards = [];
 let streamsMap = {};
 let goals = [];
 
@@ -250,6 +262,8 @@ async function loadState() {
   manualBills = state.manual_bills || [];
   ccs = state.cc_payments || [];
   goals = state.goals || [];
+  creditCards = state.credit_cards || [];
+  creditCards.forEach((c, i) => { c.pay_priority = c.pay_priority ?? i; });
   document.getElementById('bal').value = state.balance ?? 2000;
   document.getElementById('buf').value = state.buffer ?? 500;
   document.getElementById('pc-amt').value = state.income?.paycheck_amount ?? 2200;
@@ -262,6 +276,7 @@ async function loadState() {
   renderReview();
   renderBillsUi();
   renderCC();
+  renderCreditCards();
   renderGoals();
 }
 
@@ -270,6 +285,7 @@ async function saveState() {
   state.manual_bills = manualBills;
   state.cc_payments = ccs;
   state.goals = goals;
+  state.credit_cards = creditCards;
   state.streams = streamsMap;
   await api('/api/state', { method: 'PUT', body: JSON.stringify({ data: state }) });
 }
@@ -408,6 +424,71 @@ function addCC() {
   renderCC();
 }
 
+function showCcBanner(messages) {
+  const el = document.getElementById('cc-plaid-banner');
+  if (!messages || !messages.length) { el.classList.remove('show'); el.innerHTML = ''; return; }
+  el.innerHTML = messages.map(m => `<span>${esc(m)}</span>`).join(' ');
+  el.classList.add('show');
+}
+
+function renderCreditCards() {
+  const el = document.getElementById('credit-cards-list');
+  if (!creditCards.length) {
+    el.innerHTML = '<p class="hint">No cards yet. Sync from bank or add manually.</p>';
+    return;
+  }
+  creditCards.sort((a,b) => a.pay_priority - b.pay_priority);
+  el.innerHTML = creditCards.map((c, i) => `
+    <div class="row" style="align-items:center;border-bottom:1px solid #eee;padding:8px 0;">
+      <div style="flex:1;">
+        <strong>${esc(c.name)}</strong> ${c.mask ? '····'+esc(c.mask) : ''}
+        <span class="tag">${c.source || 'manual'}</span>
+      </div>
+      <label>Balance $</label>
+      <input type="number" step="0.01" min="0" value="${c.balance}" style="width:110px;"
+        ${c.source === 'plaid' ? 'title="Updates on sync from bank"' : ''}
+        onchange="creditCards[${i}].balance=+this.value;saveState()">
+      <button class="btn btn-sm" onclick="moveCard(${i},-1)" title="Pay first">↑</button>
+      <button class="btn btn-sm" onclick="moveCard(${i},1)" title="Pay later">↓</button>
+      ${c.source === 'manual' ? `<button class="rm" onclick="creditCards.splice(${i},1);renderCreditCards();saveState()">×</button>` : ''}
+    </div>`).join('');
+}
+
+function moveCard(i, dir) {
+  const j = i + dir;
+  if (j < 0 || j >= creditCards.length) return;
+  const t = creditCards[i].pay_priority;
+  creditCards[i].pay_priority = creditCards[j].pay_priority;
+  creditCards[j].pay_priority = t;
+  creditCards.forEach((c, k) => { c.pay_priority = k; });
+  renderCreditCards();
+  saveState();
+}
+
+function addManualCard() {
+  const n = creditCards.length;
+  creditCards.push({
+    account_id: 'manual-' + crypto.randomUUID(),
+    name: 'Card',
+    mask: '',
+    balance: 0,
+    pay_priority: n,
+    source: 'manual',
+  });
+  renderCreditCards();
+  saveState();
+}
+
+function addSuggestedCcPayment(windowStart, accountId, amt) {
+  const card = creditCards.find(c => c.account_id === accountId);
+  const label = card ? (card.name + (card.mask ? ' ···' + card.mask : '')) : 'CC payment';
+  ccs.push({ date: windowStart, note: label, amt: amt });
+  if (card) card.balance = Math.max(0, card.balance - amt);
+  renderCC();
+  renderCreditCards();
+  saveState();
+}
+
 function renderGoals() {
   document.getElementById('goals-list').innerHTML = goals.map((g,i) => `
     <div class="row" style="align-items:flex-start;border-bottom:1px solid #eee;padding-bottom:10px;margin-bottom:10px;">
@@ -458,12 +539,14 @@ async function syncBank() {
     const res = await api('/api/plaid/sync', { method: 'POST' });
     state = res.data;
     streamsMap = state.streams || {};
+    creditCards = state.credit_cards || [];
+    showCcBanner(res.warnings);
     document.getElementById('bal').value = state.balance;
     document.getElementById('pc-amt').value = state.income?.paycheck_amount ?? '';
     document.getElementById('pc-next').value = state.income?.paycheck_next || '';
     document.getElementById('r-amt').value = state.income?.rental_amount ?? '';
     updateReviewBanner(res.needs_review_count);
-    renderReview(); renderBillsUi();
+    renderReview(); renderBillsUi(); renderCreditCards();
     document.getElementById('sync-status').textContent = 'Sync complete.';
     openReview();
     await saveState();
@@ -481,6 +564,7 @@ async function calc() {
     income: state.income,
     manual_bills: manualBills,
     cc_payments: ccs,
+    credit_cards: creditCards,
     streams: streamList(),
     goals: goals.filter(g => g.active !== false),
     project_through: document.getElementById('tgt').value,
@@ -505,6 +589,13 @@ async function calc() {
       </div>
       <div class="hint">Opening ${f(w.opening)} · bills ${f(w.bills)} · CC ${f(w.cc)} · savings ${f(w.savings)} · lookahead min ${f(w.lookahead_min)}</div>
       ${w.note ? `<div class="hint" style="margin-top:6px;">${w.note.text}</div>` : ''}
+      ${(w.card_suggestions||[]).length ? `
+        <div class="hint" style="margin-top:8px;"><strong>Suggested card payments</strong> (${f(w.discretionary_for_cards)} headroom after planned CC)</div>
+        ${w.card_suggestions.map(s => `
+          <div class="row" style="margin-top:4px;font-size:13px;">
+            <span>${esc(s.name)} ${s.mask ? '···'+esc(s.mask) : ''} — owe ${f(s.balance)}, suggest ${f(s.suggested_amount)}</span>
+            <button class="btn btn-sm" onclick="addSuggestedCcPayment('${w.window_start}','${s.account_id}',${s.suggested_amount})">Add to planned</button>
+          </div>`).join('')}` : ''}
     </div>`).join('');
   document.getElementById('tl').innerHTML = res.timeline.map(r => `
     <div class="tl-row">

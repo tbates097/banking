@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, Literal
 
+from app.credit_cards import allocate_card_suggestions
 from app.models import (
     CcPayment,
     IncomeConfig,
@@ -516,6 +517,7 @@ def compute_plan(inp: PlanInput) -> dict[str, Any]:
             abs(e.amt) for e in window_events if e.type == "bill"
         )
         cc_total = sum(abs(e.amt) for e in window_events if e.type == "cc")
+        discretionary = max(0.0, safe - cc_total)
         sav_total = sum(
             abs(e.amt) for e in window_events if e.type == "savings"
         )
@@ -555,12 +557,18 @@ def compute_plan(inp: PlanInput) -> dict[str, Any]:
                 "text": f"${safe:,.2f} available toward cards or savings this window.",
             }
 
+        card_suggestions = allocate_card_suggestions(
+            discretionary, inp.credit_cards
+        )
+
         windows.append(
             {
                 "label": lbl,
+                "window_start": w_start.isoformat(),
                 "is_payday": i > 0
                 and any(d == w_start for d in payday_dates),
                 "safe_to_spend": round(safe, 2),
+                "discretionary_for_cards": round(discretionary, 2),
                 "opening": round(win_open, 2),
                 "income": round(income_total, 2),
                 "bills": round(bills_total, 2),
@@ -568,6 +576,7 @@ def compute_plan(inp: PlanInput) -> dict[str, Any]:
                 "savings": round(sav_total, 2),
                 "lookahead_min": round(la_min, 2),
                 "note": note,
+                "card_suggestions": card_suggestions,
             }
         )
         win_open = w_end_bal

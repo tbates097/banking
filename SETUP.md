@@ -108,6 +108,8 @@ Only when you want **Connect bank** / **Sync** to work.
 6. In the app: **Connect bank** → use Plaid’s **Sandbox** test user (see [Plaid Sandbox docs](https://plaid.com/docs/sandbox/)).
 7. **Sync** → **Review queue** → confirm real bills, dismiss junk.
 
+**Credit cards:** After sync, balances appear when your bank shares credit accounts in Plaid. If not, use **+ Add card manually** — pay-window suggestions work with manual balances too.
+
 ---
 
 ## Step C — Neon (only needed for Vercel / permanent storage)

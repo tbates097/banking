@@ -58,6 +58,17 @@ class CcPayment(BaseModel):
     amt: float = 0.0
 
 
+class CreditCardAccount(BaseModel):
+    account_id: str
+    name: str = "Credit card"
+    mask: str | None = None
+    balance: float = 0.0
+    limit: float | None = None
+    pay_priority: int = 0
+    source: Literal["plaid", "manual"] = "manual"
+    last_synced: str | None = None
+
+
 class IncomeConfig(BaseModel):
     paycheck_amount: float = 0.0
     paycheck_next: str | None = None
@@ -87,6 +98,7 @@ class AppData(BaseModel):
     streams: dict[str, StreamRecord] = Field(default_factory=dict)
     merchant_blocklist: list[str] = Field(default_factory=list)
     goals: list[SavingsGoal] = Field(default_factory=list)
+    credit_cards: list[CreditCardAccount] = Field(default_factory=list)
     plaid_access_token_enc: str | None = None
     plaid_item_id: str | None = None
     checking_account_id: str | None = None
@@ -99,6 +111,7 @@ class PlanInput(BaseModel):
     income: IncomeConfig
     manual_bills: list[ManualBill]
     cc_payments: list[CcPayment]
+    credit_cards: list[CreditCardAccount] = Field(default_factory=list)
     streams: list[StreamRecord]
     goals: list[SavingsGoal] = Field(default_factory=list)
     project_through: str

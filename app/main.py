@@ -178,14 +178,16 @@ def plaid_sync(request: Request):
     _auth(request)
     data = load_app_data_flexible()
     try:
-        data = sync_from_plaid(data)
+        result = sync_from_plaid(data)
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
-    save_app_data_flexible(data)
+    save_app_data_flexible(result.data)
     return {
         "ok": True,
-        "needs_review_count": needs_review_count(data),
-        "data": data.model_dump(mode="json"),
+        "needs_review_count": needs_review_count(result.data),
+        "warnings": result.warnings,
+        "credit_cards_from_plaid": result.credit_cards_from_plaid,
+        "data": result.data.model_dump(mode="json"),
     }
 
 
