@@ -26,6 +26,7 @@ class StreamOverride(BaseModel):
 
 class StreamRecord(BaseModel):
     stream_id: str
+    account_id: str | None = None
     direction: Literal["inflow", "outflow"]
     description: str = ""
     merchant_name: str | None = None

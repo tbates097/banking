@@ -1,7 +1,6 @@
 from datetime import date
 
-from app.models import AppData, StreamRecord
-from datetime import date
+from app.models import AppData, CreditCardAccount, StreamRecord
 
 from app.stream_review import (
     apply_stream_patch,
@@ -11,6 +10,7 @@ from app.stream_review import (
     needs_review_count,
     parse_plaid_date,
     plaid_stream_to_record,
+    stream_belongs_to_checking,
 )
 
 
@@ -83,6 +83,50 @@ def test_new_stream_pending():
     assert merged.review_status in ("pending", "auto_suggested")
     assert merged.role == "unclassified"
     assert merged.needs_review is True
+
+
+def test_stream_belongs_to_checking_excludes_credit_card():
+    data = AppData(
+        checking_account_id="chk1",
+        credit_cards=[
+            CreditCardAccount(account_id="cc1", name="Visa", source="plaid"),
+        ],
+    )
+    chk = StreamRecord(
+        stream_id="a",
+        direction="outflow",
+        account_id="chk1",
+        amount=10,
+        frequency="monthly",
+    )
+    cc = StreamRecord(
+        stream_id="b",
+        direction="outflow",
+        account_id="cc1",
+        amount=10,
+        frequency="monthly",
+    )
+    assert stream_belongs_to_checking(data, chk)
+    assert not stream_belongs_to_checking(data, cc)
+
+
+def test_needs_review_count_ignores_credit_card_streams():
+    data = AppData(checking_account_id="chk1")
+    data.streams["c"] = StreamRecord(
+        stream_id="c",
+        direction="outflow",
+        account_id="cc1",
+        needs_review=True,
+        frequency="monthly",
+    )
+    data.streams["d"] = StreamRecord(
+        stream_id="d",
+        direction="outflow",
+        account_id="chk1",
+        needs_review=True,
+        frequency="monthly",
+    )
+    assert needs_review_count(data) == 1
 
 
 def test_confirm_bill_stores_merchant_role():

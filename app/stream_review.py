@@ -89,6 +89,7 @@ def plaid_stream_to_record(raw: dict[str, Any], direction: str) -> StreamRecord:
     last_date = parse_plaid_date(raw.get("last_date"))
     return StreamRecord(
         stream_id=raw["stream_id"],
+        account_id=raw.get("account_id"),
         direction=direction,  # type: ignore[arg-type]
         description=raw.get("description") or "",
         merchant_name=raw.get("merchant_name"),
@@ -176,6 +177,47 @@ def merge_stream(
     return rec
 
 
+def credit_card_account_ids(data: AppData) -> set[str]:
+    return {c.account_id for c in data.credit_cards if c.account_id}
+
+
+def stream_belongs_to_checking(data: AppData, s: StreamRecord) -> bool:
+    cid = data.checking_account_id
+    if not cid:
+        return True
+    if s.stream_id.startswith("discovered:"):
+        return True
+    if s.account_id:
+        return s.account_id == cid
+    if (s.plaid_status or "").upper() == "DISCOVERED":
+        return True
+    return False
+
+
+def suppress_non_checking_stream_reviews(data: AppData) -> None:
+    cc = credit_card_account_ids(data)
+    cid = data.checking_account_id
+    for s in data.streams.values():
+        if s.account_id and s.account_id in cc:
+            s.needs_review = False
+            if s.role == "unclassified":
+                s.role = "ignored"
+        elif cid and s.account_id and s.account_id != cid:
+            s.needs_review = False
+            if s.role == "unclassified":
+                s.role = "ignored"
+
+
+def _recurring_stream_for_checking(
+    data: AppData, raw: dict[str, Any]
+) -> bool:
+    cid = data.checking_account_id
+    if not cid:
+        return True
+    aid = raw.get("account_id")
+    return aid == cid
+
+
 def merge_plaid_streams(
     data: AppData,
     inflows: list[dict[str, Any]],
@@ -183,6 +225,8 @@ def merge_plaid_streams(
 ) -> AppData:
     seen: set[str] = set()
     for raw in outflows:
+        if not _recurring_stream_for_checking(data, raw):
+            continue
         sid = raw["stream_id"]
         seen.add(sid)
         inc = plaid_stream_to_record(raw, "outflow")
@@ -190,6 +234,8 @@ def merge_plaid_streams(
             data.streams.get(sid), inc, data.merchant_blocklist
         )
     for raw in inflows:
+        if not _recurring_stream_for_checking(data, raw):
+            continue
         sid = raw["stream_id"]
         seen.add(sid)
         inc = plaid_stream_to_record(raw, "inflow")
@@ -204,7 +250,11 @@ def merge_plaid_streams(
 
 
 def needs_review_count(data: AppData) -> int:
-    return sum(1 for s in data.streams.values() if s.needs_review)
+    return sum(
+        1
+        for s in data.streams.values()
+        if s.needs_review and stream_belongs_to_checking(data, s)
+    )
 
 
 def apply_stream_patch(

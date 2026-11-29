@@ -25,7 +25,7 @@ from app.config import get_settings
 from app.credit_cards import merge_credit_cards_from_plaid
 from app.income_infer import infer_income
 from app.models import AppData
-from app.stream_review import merge_plaid_streams
+from app.stream_review import merge_plaid_streams, suppress_non_checking_stream_reviews
 from app.store import decrypt_token, encrypt_token
 from app.transaction_discovery import (
     apply_merchant_roles,
@@ -129,7 +129,10 @@ def sync_from_plaid(data: AppData) -> SyncResult:
     data, tx_warn = sync_transactions(client, access, data)
     warnings.extend(tx_warn)
 
-    req = TransactionsRecurringGetRequest(access_token=access)
+    rec_kw: dict[str, Any] = {"access_token": access}
+    if data.checking_account_id:
+        rec_kw["account_ids"] = [data.checking_account_id]
+    req = TransactionsRecurringGetRequest(**rec_kw)
     rec = client.transactions_recurring_get(req)
 
     def _d(s: Any) -> dict[str, Any]:
@@ -141,6 +144,7 @@ def sync_from_plaid(data: AppData) -> SyncResult:
     data = discover_stream_candidates(data)
     data = apply_merchant_roles(data)
     data = infer_income(data)
+    suppress_non_checking_stream_reviews(data)
     return SyncResult(
         data=data, warnings=warnings, credit_cards_from_plaid=cc_count
     )

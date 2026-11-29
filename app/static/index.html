@@ -622,9 +622,21 @@ function streamList() {
   return Object.values(streamsMap);
 }
 
+function streamIsCheckingReview(s) {
+  const cid = state.checking_account_id;
+  if (!cid) return true;
+  if ((s.stream_id || '').startsWith('discovered:')) return true;
+  if (s.account_id) {
+    if (s.account_id === cid) return true;
+    if ((creditCards || []).some(c => c.account_id === s.account_id)) return false;
+    return false;
+  }
+  return true;
+}
+
 function renderReview() {
   const el = document.getElementById('review-list');
-  const pending = streamList().filter(s => s.needs_review);
+  const pending = streamList().filter(s => s.needs_review && streamIsCheckingReview(s));
   if (!pending.length) {
     el.innerHTML = '<p class="hint">No streams waiting for review.</p>';
     return;

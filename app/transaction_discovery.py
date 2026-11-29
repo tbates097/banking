@@ -21,6 +21,13 @@ from app.stream_review import (
 log = logging.getLogger(__name__)
 
 
+def checking_transactions(data: AppData) -> list[TransactionSnapshot]:
+    cid = data.checking_account_id
+    if not cid:
+        return list(data.transaction_cache)
+    return [t for t in data.transaction_cache if t.account_id == cid]
+
+
 def _txn_dict(t: Any) -> dict[str, Any]:
     return t.to_dict() if hasattr(t, "to_dict") else dict(t)
 
@@ -61,6 +68,9 @@ def sync_transactions(
             d = _txn_dict(raw)
             tx = _plaid_tx_to_snapshot(d)
             if tx:
+                cid = data.checking_account_id
+                if cid and tx.account_id and tx.account_id != cid:
+                    continue
                 by_id[tx.transaction_id] = tx
         for raw in resp_d.get("removed", []):
             d = _txn_dict(raw)
@@ -76,9 +86,13 @@ def sync_transactions(
 
     if cursor:
         data.plaid_transactions_cursor = cursor
-    data.transaction_cache = _prune_cache(
+    pruned = _prune_cache(
         list(by_id.values()), data.transactions_lookback_days
     )
+    cid = data.checking_account_id
+    if cid:
+        pruned = [t for t in pruned if t.account_id == cid]
+    data.transaction_cache = pruned
     if not had_cursor and data.transaction_cache:
         warnings.append(
             f"Loaded {len(data.transaction_cache)} transactions for bill discovery."
@@ -200,7 +214,7 @@ def _stream_exists_for_merchant(data: AppData, norm: str, direction: str) -> boo
 
 def discover_stream_candidates(data: AppData) -> AppData:
     since = date.today() - timedelta(days=data.transactions_lookback_days)
-    groups = group_merchants(data.transaction_cache, since)
+    groups = group_merchants(checking_transactions(data), since)
     for g in groups:
         if len(g.dates) < 3:
             continue
@@ -273,7 +287,7 @@ def apply_merchant_roles(data: AppData) -> AppData:
 
 def merchant_review_items(data: AppData) -> list[dict[str, Any]]:
     since = date.today() - timedelta(days=data.transactions_lookback_days)
-    groups = group_merchants(data.transaction_cache, since)
+    groups = group_merchants(checking_transactions(data), since)
     out: list[dict[str, Any]] = []
     for g in groups:
         if len(g.dates) < 2:
@@ -328,7 +342,7 @@ def apply_merchant_patch(
             break
     if rec is None:
         since = date.today() - timedelta(days=data.transactions_lookback_days)
-        for g in group_merchants(data.transaction_cache, since):
+        for g in group_merchants(checking_transactions(data), since):
             if g.norm != norm:
                 continue
             cadence = infer_cadence(g.dates)
