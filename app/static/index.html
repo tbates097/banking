@@ -308,6 +308,42 @@
     padding: 24px 12px 48px;
   }
   #setup-overlay.open { display: flex; }
+  #welcome-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(10, 12, 14, 0.96);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 45;
+    padding: 24px;
+  }
+  #welcome-overlay.open { display: flex; }
+  .welcome-panel { width: min(480px, 100%); text-align: center; }
+  .welcome-panel ul { text-align: left; margin: 16px auto; max-width: 360px; line-height: 1.5; }
+  .setup-stepper {
+    list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 14px;
+    padding: 0;
+  }
+  .setup-stepper li {
+    flex: 1 1 120px;
+    font-size: 12px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--raise);
+    opacity: 0.65;
+  }
+  .setup-stepper li.done { opacity: 0.85; }
+  .setup-stepper li.current {
+    outline: 1px solid var(--accent, #6ab);
+    opacity: 1;
+    font-weight: 600;
+  }
+  .bank-quick-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
   .setup-accts .acct-row, #bank-accounts-strip .acct-row {
     display:flex; align-items:center; gap:10px; flex-wrap:wrap;
     padding:8px 10px; margin-bottom:6px; background:var(--raise); border-radius:8px;
@@ -338,13 +374,12 @@
 
 <div id="setup-overlay">
   <article class="note setup-panel">
+    <ol class="setup-stepper" id="setup-stepper"></ol>
     <div class="setup-head">
       <div>
         <div class="wordmark">Build your bill list</div>
         <p class="hint" id="setup-hint" style="margin:6px 0 0;">
-          <strong>Step 1:</strong> Click <em>Sync from bank</em> to load checking transactions (up to ~12 months).
-          <strong>Step 2:</strong> Mark each payee Bill, Income, or Skip.
-          <strong>Step 3:</strong> Finish setup when done. (Toolbar <em>Reset bill setup</em> clears labels and brings you back here.)
+          Sync checking activity, choose which accounts feed the bill list, then label payees. Use toolbar <em>Edit bill list</em> later to re-label without clearing history.
         </p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -358,6 +393,20 @@
     <div id="setup-linked-accounts" class="setup-accts" style="margin-bottom:10px;"></div>
     <div id="setup-diagnostics" class="hint" style="margin-bottom:10px;"></div>
     <div id="setup-tx-list"></div>
+  </article>
+</div>
+
+<div id="welcome-overlay">
+  <article class="note welcome-panel">
+    <div class="wordmark">Welcome to CashFlow</div>
+    <p class="hint" style="margin-top:10px;">A short setup walks you through connecting your bank and teaching the app which payees are bills or income.</p>
+    <ul class="hint">
+      <li>Connect your bank through Plaid</li>
+      <li>Pick checking for your bill list</li>
+      <li>Label payees — finish when you're ready</li>
+    </ul>
+    <button class="btn btn-go" style="width:100%;margin-top:8px;" onclick="startFromWelcome()">Get started</button>
+    <button class="btn" style="width:100%;margin-top:8px;" onclick="dismissWelcome()">I'll explore first</button>
   </article>
 </div>
 
@@ -396,14 +445,20 @@
     <button class="btn" onclick="addGoal()">+ Goal</button>
     <button class="btn" onclick="addManualCard()">+ Card</button>
     <button class="btn" onclick="addCC()">+ Payment</button>
-    <button class="btn" id="btn-reset-setup" onclick="resetBillSetup()" style="display:none;">Reset bill setup</button>
+    <button class="btn" id="btn-edit-bill-list" onclick="editBillLabels()" style="display:none;">Edit bill list</button>
+    <button class="btn" id="btn-full-reset" onclick="fullResetBillSetup()" style="display:none;" title="Clears labels and transaction cache">Full reset history</button>
     <span id="sync-status"></span>
   </div>
 
   <div id="cc-plaid-banner" class="banner-warn"></div>
 
   <article class="note" id="bank-accounts-card" style="margin-bottom:12px;display:none;">
-    <div class="note-caption">Connected accounts</div>
+    <div class="note-caption">Bank &amp; accounts</div>
+    <div class="bank-quick-actions">
+      <button class="btn btn-sm" type="button" onclick="syncBank()">Sync</button>
+      <button class="btn btn-sm" type="button" onclick="connectBank({ mode: 'update_accounts' })">Add accounts</button>
+      <button class="btn btn-sm" type="button" id="btn-bank-relabel" style="display:none;" onclick="editBillLabels()">Edit bill list</button>
+    </div>
     <p class="hint" id="bank-sync-freshness" style="margin:4px 0 8px;"></p>
     <div id="bank-accounts-strip"></div>
   </article>
@@ -502,6 +557,7 @@ let merchantPendingReview = [];
 let transactionReview = [];
 let reviewDiagnostics = null;
 let linkedAccounts = null;
+let onboarding = null;
 let setupAutoSyncAttempted = false;
 
 async function api(path, opts={}) {
@@ -566,12 +622,12 @@ function renderLinkedAccountsPanels() {
     ? 'Data may be stale — sync to refresh.'
     : 'Data is up to date.';
   const head = `<p class="hint ${freshCls}"><strong>${linkedAccounts.stale ? '●' : '○'}</strong> ${esc(linkedAccounts.label || 'Sync status unknown')} — ${freshNote}</p>`;
-  const inSetup = !state.bill_setup_complete;
   const rowHtml = accounts.map((a) => {
     const mask = a.mask ? ` ···${a.mask}` : '';
     const typeTxt = a.is_credit ? 'Credit card' : (a.subtype || a.type || 'Account');
     const txs = `${a.txs_cached} txns cached`;
-    const billChk = inSetup && a.type === 'depository' && !a.is_credit
+    const canBillList = a.type === 'depository' && !a.is_credit;
+    const billChk = canBillList
       ? `<label class="hint" style="margin-left:auto;"><input type="checkbox" ${a.bill_label_enabled ? 'checked' : ''} onchange="toggleBillLabelAccount('${a.account_id}', this.checked)"> Use for bill list</label>`
       : (a.bill_label_enabled ? '<span class="hint" style="margin-left:auto;">Bill list</span>' : '');
     const primary = a.is_checking ? '<span class="tag">Primary balance</span>' : '';
@@ -637,9 +693,10 @@ async function loadState() {
     document.getElementById('sync-status').textContent = 'Bank connected — Sync to refresh.';
     btnConn.textContent = 'Reconnect bank';
   }
-  document.getElementById('btn-reset-setup').style.display =
-    state.plaid_item_id && state.bill_setup_complete ? '' : 'none';
+  onboarding = res.onboarding || null;
+  updateOnboardingToolbar();
   renderLinkedAccountsPanels();
+  updateWelcomeOverlay();
   updateSetupOverlay();
   updateReviewBanner(res.needs_review_count);
   renderReview();
@@ -731,11 +788,57 @@ function accountLabelForReview(accountId, serverLabel) {
   return 'Account ···' + accountId.slice(-4);
 }
 
+function updateWelcomeOverlay() {
+  const el = document.getElementById('welcome-overlay');
+  if (!el) return;
+  const dismissed = sessionStorage.getItem('cashflow_welcome_seen') === '1';
+  const show = !dismissed && (onboarding?.show_welcome ?? (!state.plaid_item_id && !state.bill_setup_complete));
+  el.classList.toggle('open', !!show);
+}
+
+function dismissWelcome() {
+  sessionStorage.setItem('cashflow_welcome_seen', '1');
+  updateWelcomeOverlay();
+}
+
+function startFromWelcome() {
+  dismissWelcome();
+  connectBank();
+}
+
+function renderOnboardingStepper() {
+  const el = document.getElementById('setup-stepper');
+  if (!el) return;
+  const steps = onboarding?.steps || [
+    { id: 'connect', label: 'Connect bank', done: !!state.plaid_item_id },
+    { id: 'accounts', label: 'Choose accounts', done: false },
+    { id: 'label', label: 'Label payees', done: false },
+    { id: 'finish', label: 'Finish setup', done: !!state.bill_setup_complete },
+  ];
+  const cur = onboarding?.current_step || 'connect';
+  el.innerHTML = steps.map((s) =>
+    `<li class="${s.done ? 'done' : ''} ${s.id === cur ? 'current' : ''}">${esc(s.label)}</li>`
+  ).join('');
+}
+
+function updateOnboardingToolbar() {
+  const linked = !!state.plaid_item_id;
+  const complete = !!state.bill_setup_complete;
+  const edit = document.getElementById('btn-edit-bill-list');
+  const full = document.getElementById('btn-full-reset');
+  const relabel = document.getElementById('btn-bank-relabel');
+  if (edit) edit.style.display = linked && complete ? '' : 'none';
+  if (relabel) relabel.style.display = linked && complete ? '' : 'none';
+  if (full) full.style.display = linked ? '' : 'none';
+}
+
 function updateSetupOverlay() {
   const el = document.getElementById('setup-overlay');
-  const show = state.plaid_item_id && state.bill_setup_complete === false;
+  const show = onboarding?.show_setup_overlay ?? (state.plaid_item_id && state.bill_setup_complete === false);
   el.classList.toggle('open', show);
+  renderOnboardingStepper();
   if (show) {
+    document.getElementById('welcome-overlay')?.classList.remove('open');
     renderSetupTransactions();
     if (
       !setupAutoSyncAttempted
@@ -810,24 +913,44 @@ async function finishBillSetup() {
   const res = await api('/api/onboarding/complete', { method: 'POST' });
   state = res.data;
   state.bill_setup_complete = true;
+  onboarding = res.onboarding || onboarding;
   streamsMap = state.streams || {};
   transactionReview = res.transaction_review || [];
   updateSetupOverlay();
-  document.getElementById('btn-reset-setup').style.display = '';
+  updateOnboardingToolbar();
   if (res.plan) renderPlan(res.plan);
   await saveState();
 }
 
-async function resetBillSetup() {
-  if (!confirm('Clear all bill/income labels and reopen setup? Your bank link stays connected.')) return;
+async function editBillLabels() {
+  if (!confirm('Reopen payee labeling? Your bank link and synced transactions stay; only labels are cleared.')) return;
+  setupAutoSyncAttempted = false;
+  const res = await api('/api/onboarding/reopen-labels', { method: 'POST' });
+  state = res.data;
+  onboarding = res.onboarding || null;
+  streamsMap = state.streams || {};
+  transactionReview = res.transaction_review || [];
+  reviewDiagnostics = res.review_diagnostics || null;
+  linkedAccounts = res.linked_accounts || linkedAccounts;
+  updateOnboardingToolbar();
+  updateSetupOverlay();
+  renderLinkedAccountsPanels();
+  await saveState();
+}
+
+async function fullResetBillSetup() {
+  if (!confirm('Full reset clears bill/income labels, the transaction cache, and sync cursor. Your bank link stays. Continue?')) return;
   setupAutoSyncAttempted = false;
   const res = await api('/api/onboarding/reset', { method: 'POST' });
   state = res.data;
+  onboarding = res.onboarding || null;
   streamsMap = state.streams || {};
   transactionReview = res.transaction_review || [];
-  reviewDiagnostics = null;
-  document.getElementById('btn-reset-setup').style.display = 'none';
+  reviewDiagnostics = res.review_diagnostics || null;
+  linkedAccounts = res.linked_accounts || linkedAccounts;
+  updateOnboardingToolbar();
   updateSetupOverlay();
+  renderLinkedAccountsPanels();
   await saveState();
   await syncBankFromSetup();
 }
@@ -887,7 +1010,7 @@ async function classifyMerchant(norm, role) {
   updateSetupOverlay();
   await saveState();
   if (res.plan) renderPlan(res.plan);
-  if (state.bill_setup_complete) document.getElementById('btn-reset-setup').style.display = '';
+  updateOnboardingToolbar();
 }
 
 function streamList() {
@@ -1169,6 +1292,7 @@ async function syncBank() {
     transactionReview = res.transaction_review || [];
     reviewDiagnostics = res.review_diagnostics || null;
     linkedAccounts = res.linked_accounts || linkedAccounts;
+    onboarding = res.onboarding || onboarding;
     renderLinkedAccountsPanels();
     showCcBanner(res.warnings);
     document.getElementById('bal').value = state.balance;
@@ -1187,9 +1311,9 @@ async function syncBank() {
       status += ' Plan through next payday.';
     }
     document.getElementById('sync-status').textContent = status;
+    updateWelcomeOverlay();
     updateSetupOverlay();
-    document.getElementById('btn-reset-setup').style.display =
-      state.bill_setup_complete ? '' : 'none';
+    updateOnboardingToolbar();
     if (state.bill_setup_complete && ((transactionReview||[]).some(t => t.needs_review) || res.needs_review_count)) openReview();
     await saveState();
   } catch (e) {

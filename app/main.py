@@ -23,7 +23,12 @@ from app.planner import (
     plan_input_from_app,
     project_through_after_next_payday,
 )
-from app.onboarding import complete_bill_setup, reset_bill_setup
+from app.onboarding import (
+    complete_bill_setup,
+    onboarding_status,
+    reopen_bill_labels,
+    reset_bill_setup,
+)
 from app.transaction_discovery import (
     apply_merchant_patch,
     merchant_review_items,
@@ -137,6 +142,7 @@ def get_state(request: Request):
         "needs_review_count": needs_review_count(data),
         "plaid_configured": get_settings().plaid_configured,
         "linked_accounts": linked_accounts_payload(data),
+        "onboarding": onboarding_status(data),
     }
 
 
@@ -269,6 +275,7 @@ def plaid_sync(request: Request):
         "transaction_review": tx_review,
         "review_diagnostics": review_diagnostics(data),
         "linked_accounts": linked_accounts_payload(data),
+        "onboarding": onboarding_status(data),
         "plan": plan_payload,
         "plan_error": plan_error,
     }
@@ -330,7 +337,33 @@ def onboarding_complete(request: Request):
         "bill_setup_complete": True,
         "data": data.model_dump(mode="json"),
         "plan": plan_payload,
+        "onboarding": onboarding_status(data),
         "transaction_review": transaction_review_items(data),
+        "needs_review_count": needs_review_count(data),
+    }
+
+
+@app.get("/api/onboarding/status")
+def onboarding_status_route(request: Request):
+    _auth(request)
+    data = load_app_data_flexible()
+    return onboarding_status(data)
+
+
+@app.post("/api/onboarding/reopen-labels")
+def onboarding_reopen_labels(request: Request):
+    _auth(request)
+    data = load_app_data_flexible()
+    data = reopen_bill_labels(data)
+    save_app_data_flexible(data)
+    return {
+        "ok": True,
+        "bill_setup_complete": False,
+        "data": data.model_dump(mode="json"),
+        "transaction_review": transaction_review_items(data),
+        "review_diagnostics": review_diagnostics(data),
+        "linked_accounts": linked_accounts_payload(data),
+        "onboarding": onboarding_status(data),
         "needs_review_count": needs_review_count(data),
     }
 
@@ -346,6 +379,9 @@ def onboarding_reset(request: Request):
         "bill_setup_complete": False,
         "data": data.model_dump(mode="json"),
         "transaction_review": transaction_review_items(data),
+        "review_diagnostics": review_diagnostics(data),
+        "linked_accounts": linked_accounts_payload(data),
+        "onboarding": onboarding_status(data),
         "needs_review_count": needs_review_count(data),
     }
 

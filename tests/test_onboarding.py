@@ -1,5 +1,5 @@
-from app.models import AppData
-from app.onboarding import reset_bill_setup
+from app.models import AppData, TransactionSnapshot
+from app.onboarding import onboarding_status, reopen_bill_labels, reset_bill_setup
 from app.stream_review import merge_stream, plaid_stream_to_record
 from app.transaction_discovery import transaction_review_window
 
@@ -31,6 +31,33 @@ def test_setup_window_uses_lookback():
     data = AppData(bill_setup_complete=False, transactions_lookback_days=365)
     start, end = transaction_review_window(data)
     assert (end - start).days >= 360
+
+
+def test_reopen_labels_keeps_transaction_cache():
+    data = AppData(
+        bill_setup_complete=True,
+        merchant_roles={"netflix": "bill"},
+        transaction_cache=[
+            TransactionSnapshot(
+                transaction_id="t1",
+                date="2025-10-01",
+                amount=10,
+                name="Test",
+            )
+        ],
+        plaid_transactions_cursor="cursor-abc",
+    )
+    reopen_bill_labels(data)
+    assert data.bill_setup_complete is False
+    assert data.merchant_roles == {}
+    assert len(data.transaction_cache) == 1
+    assert data.plaid_transactions_cursor == "cursor-abc"
+
+
+def test_onboarding_status_welcome_when_no_bank():
+    st = onboarding_status(AppData())
+    assert st["show_welcome"] is True
+    assert st["current_step"] == "connect"
 
 
 def test_reset_clears_merchant_roles():
