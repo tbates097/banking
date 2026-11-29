@@ -8,6 +8,8 @@ def reset_bill_setup(data: AppData) -> AppData:
     """Clear user bill/income classifications and reopen setup."""
     data.bill_setup_complete = False
     data.merchant_roles.clear()
+    data.plaid_transactions_cursor = None
+    data.transaction_cache = []
     for s in data.streams.values():
         if not stream_belongs_to_checking(data, s):
             continue

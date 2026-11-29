@@ -684,8 +684,11 @@ function renderSetupTransactions() {
       ? `${d.checking_account_name}${d.checking_account_id ? '' : ''}`
       : (d.checking_account_id ? 'Checking linked' : 'No checking account id');
     const st = d.last_transactions_sync_status ? ` Plaid: ${d.last_transactions_sync_status}.` : '';
+    const accts = (d.accounts_in_cache || []).length
+      ? ` Account ids in cache: ${d.accounts_in_cache.slice(0,3).join(', ')}${d.accounts_in_cache.length > 3 ? '…' : ''}.`
+      : '';
     diag.textContent =
-      `${d.transactions_in_review_window ?? rows.length} in review window (${d.window_start} – ${d.window_end}). ${d.checking_transactions_cached ?? 0} cached from ${acct}.${st} ${labeled} payees labeled.`;
+      `${d.transactions_in_review_window ?? rows.length} in review window (${d.window_start} – ${d.window_end}). ${d.checking_transactions_cached ?? 0} on checking of ${d.raw_cache_size ?? 0} total cached.${st}${accts} ${labeled} payees labeled.`;
   }
   if (!rows.length) {
     el.innerHTML = `<p class="hint">Click <strong>Sync from bank</strong> above. You should see checking/depository debits and credits here. If it stays empty, read any yellow warning banner (history still loading, or bad bank token — reconnect bank). Label recurring payees as <strong>Bill</strong> or <strong>Income</strong>; use <strong>Skip</strong> for one-offs.</p>`;

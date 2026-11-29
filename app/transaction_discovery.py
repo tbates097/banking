@@ -147,6 +147,9 @@ def review_diagnostics(data: AppData) -> dict[str, Any]:
         "transaction_import_accounts": len(data.transaction_import_account_ids or []),
         "last_transactions_sync_status": data.last_transactions_sync_status,
         "raw_cache_size": len(data.transaction_cache),
+        "accounts_in_cache": sorted(
+            {t.account_id for t in data.transaction_cache if t.account_id}
+        ),
     }
 
 
@@ -154,22 +157,23 @@ def _txn_dict(t: Any) -> dict[str, Any]:
     return t.to_dict() if hasattr(t, "to_dict") else dict(t)
 
 
-def sync_transactions(
-    client: plaid_api.PlaidApi, access: str, data: AppData
-) -> tuple[AppData, list[str]]:
-    warnings: list[str] = []
-    cursor: str | None = data.plaid_transactions_cursor or None
-    options = None
-    if not cursor and data.transactions_lookback_days > 90:
-        options = TransactionsSyncRequestOptions(
-            days_requested=min(data.transactions_lookback_days, 730)
-        )
-
-    by_id = {t.transaction_id: t for t in data.transaction_cache}
-    had_cursor = bool(cursor)
-    added_total = 0
+def _run_transactions_sync_pass(
+    client: plaid_api.PlaidApi,
+    access: str,
+    data: AppData,
+    by_id: dict[str, TransactionSnapshot],
+    *,
+    cursor: str | None,
+    with_days_requested: bool,
+) -> tuple[str | None, int, str | None, bool]:
+    """One cursor walk. Returns (new_cursor, added_count, status, success)."""
+    added = 0
     last_status: str | None = None
-
+    options = None
+    if with_days_requested:
+        options = TransactionsSyncRequestOptions(
+            days_requested=min(max(data.transactions_lookback_days, 90), 730)
+        )
     for _ in range(500):
         req_kwargs: dict[str, Any] = {"access_token": access}
         if cursor:
@@ -182,25 +186,18 @@ def sync_transactions(
             resp = client.transactions_sync(req)
         except Exception:
             log.exception("transactions_sync failed")
-            warnings.append(
-                "Transaction history sync failed; using cached transactions."
-            )
-            break
+            return cursor, added, last_status, False
 
         resp_d = resp.to_dict() if hasattr(resp, "to_dict") else dict(resp)
         status = resp_d.get("transactions_update_status")
         if status is not None:
             last_status = str(status)
         batch = resp_d.get("added", []) + resp_d.get("modified", [])
-        added_total += len(resp_d.get("added", []))
+        added += len(resp_d.get("added", []))
         for raw in batch:
             d = _txn_dict(raw)
             tx = _plaid_tx_to_snapshot(d)
             if tx:
-                if not _transaction_allowed(data, tx.account_id):
-                    continue
-                if not tx.account_id and data.checking_account_id:
-                    tx = tx.model_copy(update={"account_id": data.checking_account_id})
                 by_id[tx.transaction_id] = tx
         for raw in resp_d.get("removed", []):
             d = _txn_dict(raw)
@@ -213,20 +210,69 @@ def sync_transactions(
             cursor = str(next_cur)
         if not resp_d.get("has_more"):
             break
+    return cursor, added, last_status, True
+
+
+def sync_transactions(
+    client: plaid_api.PlaidApi, access: str, data: AppData
+) -> tuple[AppData, list[str]]:
+    warnings: list[str] = []
+    if not data.transaction_cache and data.plaid_transactions_cursor:
+        log.info("Clearing Plaid sync cursor because transaction cache is empty")
+        data.plaid_transactions_cursor = None
+
+    by_id = {t.transaction_id: t for t in data.transaction_cache}
+    cursor: str | None = data.plaid_transactions_cursor
+    added_total = 0
+    last_status: str | None = None
+
+    cursor, n, last_status, ok = _run_transactions_sync_pass(
+        client,
+        access,
+        data,
+        by_id,
+        cursor=cursor,
+        with_days_requested=not cursor,
+    )
+    added_total += n
+    if not ok:
+        warnings.append(
+            "Transaction history sync failed; using cached transactions."
+        )
+
+    if added_total == 0 and not by_id:
+        warnings.append("Retrying transaction sync from scratch (reset cursor).")
+        cursor = None
+        cursor, n, last_status, ok = _run_transactions_sync_pass(
+            client,
+            access,
+            data,
+            by_id,
+            cursor=None,
+            with_days_requested=True,
+        )
+        added_total += n
 
     if cursor:
         data.plaid_transactions_cursor = cursor
     pruned = _prune_cache(
         list(by_id.values()), data.transactions_lookback_days
     )
-    allowed = _import_account_ids(data)
-    if allowed:
-        pruned = [t for t in pruned if not t.account_id or t.account_id in allowed]
     data.transaction_cache = pruned
     data.last_transactions_sync_status = last_status
-    if data.transaction_cache:
+    checking_count = len(checking_transactions(data))
+
+    if checking_count:
         warnings.append(
-            f"Loaded {len(data.transaction_cache)} checking/depository transactions."
+            f"Loaded {checking_count} checking/depository transactions "
+            f"({len(pruned)} total on this bank link)."
+        )
+    elif pruned and not checking_count:
+        accts = sorted({t.account_id for t in pruned if t.account_id})
+        warnings.append(
+            f"Imported {len(pruned)} transactions but none on your checking account "
+            f"({data.checking_account_id or 'unknown'}). "
+            f"Seen account ids: {', '.join(accts[:5]) or 'none'}."
         )
     elif added_total == 0:
         if last_status and "PENDING" in last_status.upper():
@@ -235,8 +281,8 @@ def sync_transactions(
             )
         else:
             warnings.append(
-                f"No transactions imported yet (Plaid status: {last_status or 'unknown'}). "
-                "If this persists, reconnect the bank."
+                f"No transactions imported (Plaid status: {last_status or 'unknown'}). "
+                "Try reconnecting the bank."
             )
     return data, warnings
 
