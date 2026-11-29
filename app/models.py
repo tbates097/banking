@@ -44,6 +44,7 @@ class StreamRecord(BaseModel):
     needs_review: bool = True
     updated_from_bank: bool = False
     suggested_role: StreamRole | None = None
+    user_confirmed: bool = False
 
 
 class TransactionSnapshot(BaseModel):

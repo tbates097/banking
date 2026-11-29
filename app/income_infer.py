@@ -16,7 +16,7 @@ def _next_payday_on_weekday(anchor: date, today: date) -> date:
 
 def _apply_from_confirmed_streams(data: AppData) -> None:
     for s in data.streams.values():
-        if s.review_status != "confirmed" or s.role != "income":
+        if not s.user_confirmed or s.review_status != "confirmed" or s.role != "income":
             continue
         amt = s.override.amount if s.override.amount is not None else s.amount
         nd = s.override.next_date or s.next_date
@@ -48,7 +48,11 @@ def _best_stream_candidate(
         norm = normalize_merchant(s.merchant_name or s.description)
         if norm in exclude_norm:
             continue
-        if s.review_status == "confirmed" and s.role == "income":
+        if (
+            s.user_confirmed
+            and s.review_status == "confirmed"
+            and s.role == "income"
+        ):
             cands.append((s.amount, 2, s))
         elif s.suggested_role == "income" or s.role == "income":
             cands.append((s.amount, 1, s))

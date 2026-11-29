@@ -327,9 +327,12 @@ def discover_stream_candidates(data: AppData) -> AppData:
         role: StreamRole = "unclassified"
         review_status = "auto_suggested"
         needs_review = True
-        if stored_role in ("bill", "income"):
+        user_confirmed = False
+        if stored_role in ("bill", "income", "not_recurring"):
             role = stored_role
-            review_status = "auto_suggested"
+            review_status = "confirmed"
+            needs_review = False
+            user_confirmed = True
         elif suggestion:
             pass
         inc = StreamRecord(
@@ -347,6 +350,7 @@ def discover_stream_candidates(data: AppData) -> AppData:
             review_status=review_status,
             suggested_role=suggestion,
             needs_review=needs_review,
+            user_confirmed=user_confirmed,
             plaid_status="DISCOVERED",
             is_active=True,
         )
@@ -368,10 +372,12 @@ def apply_merchant_roles(data: AppData) -> AppData:
             s.role = stored
             s.review_status = "confirmed"
             s.needs_review = False
-        elif stored in ("bill", "income") and s.review_status != "confirmed":
+            s.user_confirmed = True
+        elif stored in ("bill", "income"):
             s.role = stored
-            if s.review_status == "pending":
-                s.review_status = "auto_suggested"
+            s.review_status = "confirmed"
+            s.needs_review = False
+            s.user_confirmed = True
     return data
 
 
@@ -453,6 +459,7 @@ def apply_merchant_patch(
                 role=role,
                 review_status="confirmed",
                 needs_review=False,
+                user_confirmed=True,
             )
             data.streams[sid] = rec
             break
@@ -460,5 +467,6 @@ def apply_merchant_patch(
         rec.role = role
         rec.review_status = "confirmed"
         rec.needs_review = False
+        rec.user_confirmed = True
         data.streams[rec.stream_id] = rec
     return data, rec

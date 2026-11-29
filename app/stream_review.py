@@ -12,7 +12,7 @@ SUGGEST_BILL_PRIMARY = {
     "BILLS_AND_UTILITIES",
 }
 SUGGEST_INCOME_PRIMARY = {"INCOME"}
-DISMISS_PFC = {"FOOD_AND_DRINK", "GAS", "GENERAL_MERCHANDISE", "ENTERTAINMENT"}
+DISMISS_PFC = {"FOOD_AND_DRINK", "GAS"}
 
 
 def normalize_merchant(name: str | None) -> str:
@@ -133,17 +133,24 @@ def merge_stream(
             merged.next_date = merged.override.next_date
         if merged.override.cadence is None:
             merged.frequency = inc.frequency
+        if not merged.user_confirmed and merged.review_status == "confirmed":
+            if merged.role in ("bill", "income", "not_recurring"):
+                merged.suggested_role = merged.suggested_role or merged.role  # type: ignore[assignment]
+                merged.role = "unclassified"
+                merged.review_status = "auto_suggested"
+                merged.needs_review = True
         if (
-            merged.review_status == "confirmed"
+            merged.user_confirmed
+            and merged.review_status == "confirmed"
             and merged.role in ("bill", "income")
             and abs(bank_amt - (existing.amount or 0)) > 0.01
             and not merged.override.acknowledged_update
         ):
             merged.updated_from_bank = True
             merged.needs_review = True
-        elif merged.review_status == "confirmed":
+        elif merged.user_confirmed and merged.review_status == "confirmed":
             merged.needs_review = False
-        if merged.role in ("not_recurring", "ignored"):
+        if merged.user_confirmed and merged.role in ("not_recurring", "ignored"):
             merged.needs_review = False
         return merged
 
@@ -151,15 +158,6 @@ def merge_stream(
     status = (rec.plaid_status or "").upper()
     if not rec.is_active or status == "TOMBSTONED":
         rec.role = "ignored"
-        rec.review_status = "confirmed"
-        rec.needs_review = False
-        return rec
-
-    blocked = suggest_role(
-        rec.direction, rec.category, rec.merchant_name, blocklist
-    )
-    if blocked == "not_recurring":
-        rec.role = "not_recurring"
         rec.review_status = "confirmed"
         rec.needs_review = False
         return rec
@@ -213,6 +211,21 @@ def stream_belongs_to_checking(data: AppData, s: StreamRecord) -> bool:
     if (s.plaid_status or "").upper() == "DISCOVERED":
         return True
     return False
+
+
+def reopen_auto_classifications(data: AppData) -> None:
+    """Undo confirmed roles that were never explicitly confirmed by the user."""
+    for s in data.streams.values():
+        if s.user_confirmed or s.role == "ignored":
+            continue
+        if s.review_status != "confirmed":
+            continue
+        if s.role not in ("bill", "income", "not_recurring"):
+            continue
+        s.suggested_role = s.suggested_role or s.role  # type: ignore[assignment]
+        s.role = "unclassified"
+        s.review_status = "auto_suggested"
+        s.needs_review = True
 
 
 def suppress_non_checking_stream_reviews(data: AppData) -> None:
@@ -297,6 +310,7 @@ def apply_stream_patch(
         rec.role = role
         rec.review_status = "confirmed"
         rec.needs_review = False
+        rec.user_confirmed = True
         rec.updated_from_bank = False
         rec.override.acknowledged_update = True
         norm = normalize_merchant(rec.merchant_name or rec.description)

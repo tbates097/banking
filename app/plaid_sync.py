@@ -25,7 +25,11 @@ from app.config import get_settings
 from app.credit_cards import merge_credit_cards_from_plaid
 from app.income_infer import infer_income
 from app.models import AppData
-from app.stream_review import merge_plaid_streams, suppress_non_checking_stream_reviews
+from app.stream_review import (
+    merge_plaid_streams,
+    reopen_auto_classifications,
+    suppress_non_checking_stream_reviews,
+)
 from app.store import decrypt_token, encrypt_token
 from app.transaction_discovery import (
     apply_merchant_roles,
@@ -147,6 +151,7 @@ def sync_from_plaid(data: AppData) -> SyncResult:
     data = merge_plaid_streams(data, inflows, outflows)
     data = discover_stream_candidates(data)
     data = apply_merchant_roles(data)
+    reopen_auto_classifications(data)
     data = infer_income(data)
     suppress_non_checking_stream_reviews(data)
     return SyncResult(

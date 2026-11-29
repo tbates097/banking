@@ -681,7 +681,7 @@ function renderReview() {
       <span class="tag">${esc(accountLabelForReview(s.account_id || state.checking_account_id, null))}</span>
       ${s.updated_from_bank ? '<span class="tag tag-warn">Updated</span>' : ''}
       <div class="hint">${f(s.amount)} last (avg ${f(s.average_amount)}) · ${s.frequency} · next ${s.next_date || '—'} · ${s.category || ''} · ${s.plaid_status || ''}</div>
-      ${s.suggested_role ? `<div class="hint">Suggested: ${s.suggested_role}</div>` : ''}
+      ${s.suggested_role ? `<div class="hint">Suggested: ${s.suggested_role}${s.user_confirmed ? ' · you confirmed' : ' · needs your confirmation'}</div>` : (s.user_confirmed ? '' : '<div class="hint">Needs your confirmation</div>')}
       <div class="review-actions">
         <button class="btn btn-sm" onclick="classify('${s.stream_id}','bill')">Confirm bill</button>
         <button class="btn btn-sm" onclick="classify('${s.stream_id}','income')">Confirm income</button>

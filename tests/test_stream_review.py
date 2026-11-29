@@ -11,6 +11,7 @@ from app.stream_review import (
     parse_plaid_date,
     plaid_stream_to_record,
     account_display_label,
+    reopen_auto_classifications,
     stream_belongs_to_checking,
 )
 
@@ -45,6 +46,7 @@ def test_dismiss_persists():
         review_status="confirmed",
         role="not_recurring",
         needs_review=False,
+        user_confirmed=True,
     )
     incoming = plaid_stream_to_record(
         {
@@ -192,5 +194,49 @@ def test_merge_assigns_blocklisted():
         "status": "MATURE",
     }
     data = merge_plaid_streams(data, [], [raw])
-    assert data.streams["n1"].role == "not_recurring"
-    assert needs_review_count(data) == 0
+    assert data.streams["n1"].suggested_role == "not_recurring"
+    assert data.streams["n1"].role == "unclassified"
+    assert data.streams["n1"].needs_review is True
+
+
+def test_reopen_auto_classifications():
+    data = AppData()
+    data.streams["x"] = StreamRecord(
+        stream_id="x",
+        direction="inflow",
+        description="Employer",
+        amount=2000,
+        frequency="biweekly",
+        role="income",
+        review_status="confirmed",
+        needs_review=False,
+        user_confirmed=False,
+    )
+    reopen_auto_classifications(data)
+    s = data.streams["x"]
+    assert s.role == "unclassified"
+    assert s.needs_review is True
+    assert s.review_status == "auto_suggested"
+
+
+def test_entertainment_stream_needs_review():
+    incoming = plaid_stream_to_record(
+        {
+            "stream_id": "n2",
+            "merchant_name": "Netflix",
+            "description": "NETFLIX",
+            "frequency": "monthly",
+            "personal_finance_category": {"detailed": "ENTERTAINMENT/MUSIC_AND_VIDEO"},
+            "last_amount": {"amount": 20},
+            "average_amount": {"amount": 20},
+            "last_date": "2025-01-01",
+            "predicted_next_date": "2025-02-01",
+            "is_active": True,
+            "status": "MATURE",
+        },
+        "outflow",
+    )
+    merged = merge_stream(None, incoming, [])
+    assert merged.role == "unclassified"
+    assert merged.needs_review is True
+    assert merged.review_status != "confirmed"
