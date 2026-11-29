@@ -680,11 +680,15 @@ function renderSetupTransactions() {
   if (reviewDiagnostics) {
     const d = reviewDiagnostics;
     const labeled = Object.keys(state.merchant_roles || {}).length;
+    const acct = d.checking_account_name
+      ? `${d.checking_account_name}${d.checking_account_id ? '' : ''}`
+      : (d.checking_account_id ? 'Checking linked' : 'No checking account id');
+    const st = d.last_transactions_sync_status ? ` Plaid: ${d.last_transactions_sync_status}.` : '';
     diag.textContent =
-      `${d.transactions_in_review_window ?? rows.length} checking transactions (${d.window_start} – ${d.window_end}, ${d.lookback_days || 365}-day window). ${labeled} payees labeled. ${d.checking_transactions_cached ?? 0} total cached on this account.`;
+      `${d.transactions_in_review_window ?? rows.length} in review window (${d.window_start} – ${d.window_end}). ${d.checking_transactions_cached ?? 0} cached from ${acct}.${st} ${labeled} payees labeled.`;
   }
   if (!rows.length) {
-    el.innerHTML = `<p class="hint">Click <strong>Sync from bank</strong> above. You should see every checking debit and credit in the date range here. Label recurring payees as <strong>Bill</strong> or <strong>Income</strong>; use <strong>Skip</strong> for coffee, transfers, and one-offs.</p>`;
+    el.innerHTML = `<p class="hint">Click <strong>Sync from bank</strong> above. You should see checking/depository debits and credits here. If it stays empty, read any yellow warning banner (history still loading, or bad bank token — reconnect bank). Label recurring payees as <strong>Bill</strong> or <strong>Income</strong>; use <strong>Skip</strong> for one-offs.</p>`;
     return;
   }
   el.innerHTML = rows.map((t, i) => `

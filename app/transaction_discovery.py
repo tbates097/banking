@@ -22,15 +22,31 @@ from app.stream_review import (
 log = logging.getLogger(__name__)
 
 
+def _import_account_ids(data: AppData) -> set[str]:
+    ids = set(data.transaction_import_account_ids or [])
+    if data.checking_account_id:
+        ids.add(data.checking_account_id)
+    return ids
+
+
 def checking_transactions(data: AppData) -> list[TransactionSnapshot]:
-    cid = data.checking_account_id
-    if not cid:
+    ids = _import_account_ids(data)
+    if not ids:
         return list(data.transaction_cache)
     return [
         t
         for t in data.transaction_cache
-        if t.account_id == cid or not t.account_id
+        if not t.account_id or t.account_id in ids
     ]
+
+
+def _transaction_allowed(data: AppData, account_id: str | None) -> bool:
+    ids = _import_account_ids(data)
+    if not ids:
+        return True
+    if not account_id:
+        return True
+    return account_id in ids
 
 
 def review_window_dates(today: date | None = None) -> tuple[date, date]:
@@ -126,6 +142,11 @@ def review_diagnostics(data: AppData) -> dict[str, Any]:
         "plaid_recurring_streams": sum(
             1 for s in data.streams.values() if s.plaid_status not in (None, "DISCOVERED")
         ),
+        "checking_account_id": data.checking_account_id,
+        "checking_account_name": data.checking_account_name,
+        "transaction_import_accounts": len(data.transaction_import_account_ids or []),
+        "last_transactions_sync_status": data.last_transactions_sync_status,
+        "raw_cache_size": len(data.transaction_cache),
     }
 
 
@@ -146,6 +167,8 @@ def sync_transactions(
 
     by_id = {t.transaction_id: t for t in data.transaction_cache}
     had_cursor = bool(cursor)
+    added_total = 0
+    last_status: str | None = None
 
     for _ in range(500):
         req_kwargs: dict[str, Any] = {"access_token": access}
@@ -165,15 +188,19 @@ def sync_transactions(
             break
 
         resp_d = resp.to_dict() if hasattr(resp, "to_dict") else dict(resp)
-        for raw in resp_d.get("added", []) + resp_d.get("modified", []):
+        status = resp_d.get("transactions_update_status")
+        if status is not None:
+            last_status = str(status)
+        batch = resp_d.get("added", []) + resp_d.get("modified", [])
+        added_total += len(resp_d.get("added", []))
+        for raw in batch:
             d = _txn_dict(raw)
             tx = _plaid_tx_to_snapshot(d)
             if tx:
-                cid = data.checking_account_id
-                if cid and tx.account_id and tx.account_id != cid:
+                if not _transaction_allowed(data, tx.account_id):
                     continue
-                if cid and not tx.account_id:
-                    tx = tx.model_copy(update={"account_id": cid})
+                if not tx.account_id and data.checking_account_id:
+                    tx = tx.model_copy(update={"account_id": data.checking_account_id})
                 by_id[tx.transaction_id] = tx
         for raw in resp_d.get("removed", []):
             d = _txn_dict(raw)
@@ -192,16 +219,25 @@ def sync_transactions(
     pruned = _prune_cache(
         list(by_id.values()), data.transactions_lookback_days
     )
-    cid = data.checking_account_id
-    if cid:
-        pruned = [
-            t for t in pruned if t.account_id == cid or not t.account_id
-        ]
+    allowed = _import_account_ids(data)
+    if allowed:
+        pruned = [t for t in pruned if not t.account_id or t.account_id in allowed]
     data.transaction_cache = pruned
-    if not had_cursor and data.transaction_cache:
+    data.last_transactions_sync_status = last_status
+    if data.transaction_cache:
         warnings.append(
-            f"Loaded {len(data.transaction_cache)} transactions for bill discovery."
+            f"Loaded {len(data.transaction_cache)} checking/depository transactions."
         )
+    elif added_total == 0:
+        if last_status and "PENDING" in last_status.upper():
+            warnings.append(
+                "Plaid is still loading transaction history. Wait 1–3 minutes and Sync again."
+            )
+        else:
+            warnings.append(
+                f"No transactions imported yet (Plaid status: {last_status or 'unknown'}). "
+                "If this persists, reconnect the bank."
+            )
     return data, warnings
 
 

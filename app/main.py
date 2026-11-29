@@ -185,8 +185,20 @@ def plaid_exchange(body: ExchangeBody, request: Request):
     data = load_app_data_flexible()
     data = store_token(data, access, item_id)
     data.bill_setup_complete = False
+    data.plaid_transactions_cursor = None
+    data.transaction_cache = []
+    try:
+        result = sync_from_plaid(data)
+        data = result.data
+    except Exception:
+        pass
     save_app_data_flexible(data)
-    return {"ok": True, "item_id": item_id, "bill_setup_complete": False}
+    return {
+        "ok": True,
+        "item_id": item_id,
+        "bill_setup_complete": False,
+        "data": data.model_dump(mode="json"),
+    }
 
 
 @app.post("/api/plaid/sync")

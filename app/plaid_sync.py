@@ -93,11 +93,49 @@ def _account_dicts(resp: Any) -> list[dict[str, Any]]:
     return [a.to_dict() if hasattr(a, "to_dict") else dict(a) for a in resp["accounts"]]
 
 
+_SAVINGS_SUBTYPES = frozenset(
+    {"savings", "money market", "cd", "hsa", "certificate of deposit"}
+)
+
+
+def _pick_checking_account(
+    accounts: list[dict[str, Any]],
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """Pick primary checking and all depository accounts used for transaction import."""
+    depository = [a for a in accounts if (a.get("type") or "").lower() == "depository"]
+    import_ids = [
+        a["account_id"]
+        for a in depository
+        if (a.get("subtype") or "").lower() not in _SAVINGS_SUBTYPES
+    ]
+    checking = None
+    for a in depository:
+        if (a.get("subtype") or "").lower() == "checking":
+            checking = a
+            break
+    if not checking and depository:
+        for a in depository:
+            if (a.get("subtype") or "").lower() not in _SAVINGS_SUBTYPES:
+                checking = a
+                break
+    if not checking and import_ids:
+        checking = next(
+            (a for a in depository if a["account_id"] == import_ids[0]),
+            depository[0],
+        )
+    return checking, import_ids
+
+
 def sync_from_plaid(data: AppData) -> SyncResult:
     token_cipher = data.plaid_access_token_enc
     if not token_cipher:
         raise ValueError("Bank not connected")
     access = decrypt_token(token_cipher)
+    if not access:
+        raise ValueError(
+            "Bank token could not be decrypted. Reconnect the bank "
+            "(TOKEN_FERNET_KEY must match the key used when you first linked)."
+        )
     client = plaid_client()
     warnings: list[str] = []
 
@@ -117,19 +155,21 @@ def sync_from_plaid(data: AppData) -> SyncResult:
         acct_resp = client.accounts_get(AccountsGetRequest(access_token=access))
         balance_accounts = _account_dicts(acct_resp)
 
-    checking = None
-    for a in balance_accounts:
-        if a.get("type") == "depository" and a.get("subtype") == "checking":
-            checking = a
-            data.checking_account_id = a["account_id"]
-            data.checking_account_name = (
-                a.get("official_name") or a.get("name") or "Checking"
-            )
-            data.checking_account_mask = a.get("mask")
-            cur = (a.get("balances") or {}).get("current")
-            if cur is not None:
-                data.balance = float(cur)
-            break
+    checking, import_ids = _pick_checking_account(balance_accounts)
+    data.transaction_import_account_ids = import_ids
+    if checking:
+        data.checking_account_id = checking["account_id"]
+        data.checking_account_name = (
+            checking.get("official_name") or checking.get("name") or "Checking"
+        )
+        data.checking_account_mask = checking.get("mask")
+        cur = (checking.get("balances") or {}).get("current")
+        if cur is not None:
+            data.balance = float(cur)
+    else:
+        warnings.append(
+            "No depository account found for transactions; credit cards only may be visible."
+        )
 
     cc_count, cc_warn = merge_credit_cards_from_plaid(data, balance_accounts)
     warnings.extend(cc_warn)
