@@ -15,6 +15,7 @@ from app.account_reconcile import (
     depository_review_account_ids,
     is_linked_credit_card,
 )
+from app.plaid_accounts import has_depository_linked
 from app.models import AppData, Cadence, StreamRecord, StreamRole, TransactionSnapshot
 from app.stream_review import (
     account_display_label,
@@ -49,6 +50,12 @@ def _bill_label_account_ids(data: AppData) -> set[str] | None:
 
 def bill_review_transactions(data: AppData) -> list[TransactionSnapshot]:
     """Transactions shown in setup/review — checking/depository only, never card spend."""
+    if (
+        not data.bill_setup_complete
+        and data.plaid_linked_accounts
+        and not has_depository_linked(data)
+    ):
+        return []
     label_ids = _bill_label_account_ids(data)
     if label_ids is not None and not data.bill_setup_complete:
         return [

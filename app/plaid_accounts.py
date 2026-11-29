@@ -55,6 +55,14 @@ def refresh_plaid_linked_accounts(
         data.bill_label_account_ids = default_bill_label_account_ids(data, rows)
 
 
+def has_depository_linked(data: AppData) -> bool:
+    cc = {c.account_id for c in data.credit_cards if c.account_id}
+    return any(
+        a.type == "depository" and a.account_id not in cc
+        for a in data.plaid_linked_accounts
+    )
+
+
 def default_bill_label_account_ids(
     data: AppData, rows: list[PlaidLinkedAccount] | None = None
 ) -> list[str]:
@@ -213,4 +221,5 @@ def linked_accounts_payload(data: AppData) -> dict[str, Any]:
         "accounts": accounts,
         "checking_account_id": checking,
         "bill_label_account_ids": list(data.bill_label_account_ids or []),
+        "has_depository_account": has_depository_linked(data),
     }

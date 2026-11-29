@@ -38,7 +38,7 @@ from app.plaid_sync import (
     sync_from_plaid,
 )
 from app.stream_review import apply_stream_patch, needs_review_count
-from app.store import load_app_data_flexible, save_app_data_flexible
+from app.store import decrypt_token, load_app_data_flexible, save_app_data_flexible
 
 STATIC = Path(__file__).parent / "static"
 
@@ -181,7 +181,16 @@ def plaid_link_token(request: Request):
     _auth(request)
     if not get_settings().plaid_configured:
         raise HTTPException(status_code=400, detail="Plaid not configured")
-    return {"link_token": create_link_token()}
+    data = load_app_data_flexible()
+    access: str | None = None
+    if data.plaid_access_token_enc:
+        plain = decrypt_token(data.plaid_access_token_enc)
+        if plain:
+            access = plain
+    return {
+        "link_token": create_link_token(access_token=access),
+        "update_mode": bool(access),
+    }
 
 
 @app.post("/api/plaid/exchange")

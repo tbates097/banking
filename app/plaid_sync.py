@@ -22,7 +22,11 @@ from plaid.model.transactions_recurring_get_request import (
 from dataclasses import dataclass, field
 
 from app.account_reconcile import reconcile_accounts_from_transactions
-from app.plaid_accounts import refresh_plaid_linked_accounts, validate_bill_account_alignment
+from app.plaid_accounts import (
+    has_depository_linked,
+    refresh_plaid_linked_accounts,
+    validate_bill_account_alignment,
+)
 from app.config import get_settings
 from app.credit_cards import merge_credit_cards_from_plaid
 from app.income_infer import infer_income
@@ -69,16 +73,21 @@ def plaid_client() -> plaid_api.PlaidApi:
     return plaid_api.PlaidApi(ApiClient(cfg))
 
 
-def create_link_token(user_id: str = "default-user") -> str:
+def create_link_token(
+    user_id: str = "default-user", access_token: str | None = None
+) -> str:
     client = plaid_client()
-    req = LinkTokenCreateRequest(
-        products=[Products("transactions")],
-        client_name="Cash Flow Planner",
-        country_codes=[CountryCode("US")],
-        language="en",
-        user=LinkTokenCreateRequestUser(client_user_id=user_id),
-        transactions=LinkTokenTransactions(days_requested=730),
-    )
+    req_kwargs: dict[str, Any] = {
+        "products": [Products("transactions")],
+        "client_name": "Cash Flow Planner",
+        "country_codes": [CountryCode("US")],
+        "language": "en",
+        "user": LinkTokenCreateRequestUser(client_user_id=user_id),
+        "transactions": LinkTokenTransactions(days_requested=730),
+    }
+    if access_token:
+        req_kwargs["access_token"] = access_token
+    req = LinkTokenCreateRequest(**req_kwargs)
     resp = client.link_token_create(req)
     return resp["link_token"]
 
@@ -186,6 +195,11 @@ def sync_from_plaid(data: AppData) -> SyncResult:
     warnings.extend(rec_warn)
     refresh_plaid_linked_accounts(data, balance_accounts)
     warnings.extend(validate_bill_account_alignment(data))
+    if data.plaid_linked_accounts and not has_depository_linked(data):
+        warnings.append(
+            "No checking account on this bank link — only credit cards are connected. "
+            "Open Add checking account (Plaid update) and share your checking for bill setup."
+        )
 
     rec_kw: dict[str, Any] = {"access_token": access}
     if data.checking_account_id:

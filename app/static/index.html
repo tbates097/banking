@@ -349,6 +349,7 @@
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <button class="btn btn-go" id="btn-setup-sync" onclick="syncBankFromSetup()">Sync from bank</button>
+        <button class="btn" id="btn-setup-reconnect" onclick="connectBank({fromSetup:true})" style="display:none;">Add checking account</button>
         <button class="btn" onclick="finishBillSetup()">Finish setup →</button>
       </div>
     </div>
@@ -554,6 +555,14 @@ function renderLinkedAccountsPanels() {
     return;
   }
   const accounts = linkedAccounts.accounts || [];
+  const noDepository = linkedAccounts.has_depository_account === false;
+  const reconnectBtn = document.getElementById('btn-setup-reconnect');
+  if (reconnectBtn) {
+    reconnectBtn.style.display = noDepository ? '' : 'none';
+    reconnectBtn.textContent = linkedAccounts.update_mode !== false
+      ? 'Add checking account'
+      : 'Connect bank';
+  }
   const freshCls = linkedAccounts.stale ? 'acct-stale' : '';
   const freshNote = linkedAccounts.stale
     ? 'Data may be stale — sync to refresh.'
@@ -575,9 +584,12 @@ function renderLinkedAccountsPanels() {
     if (freshEl) freshEl.innerHTML = head;
     if (strip) strip.innerHTML = accounts.length ? rowHtml : '<p class="hint">No accounts from Plaid yet — sync after connecting.</p>';
   }
+  const noCkBanner = noDepository && accounts.length
+    ? `<h3 class="banner-warn" style="margin:0 0 10px;padding:10px;border-radius:8px;">This bank link has <strong>no checking account</strong> — only credit cards are connected. Bill setup needs checking/depository transactions. Click <strong>Add checking account</strong> to open Plaid and share your checking (you can keep the cards too).</h3>`
+    : '';
   if (setupEl) {
     setupEl.innerHTML = accounts.length
-      ? `<div class="note-caption">Connected accounts</div>${head}<p class="hint" style="margin:0 0 8px;">Plaid sends each account’s <strong>type</strong> (checking vs credit card). Choose which checking account(s) to use for your bill list — card purchases are excluded.</p>${rowHtml}`
+      ? `<div class="note-caption">Connected accounts</div>${head}${noCkBanner}<p class="hint" style="margin:0 0 8px;">Plaid labels each account as checking/depository or credit card. Check <strong>Use for bill list</strong> only on checking — never on card purchases.</p>${rowHtml}`
       : '<p class="hint">After sync, connected accounts will appear here with type and freshness.</p>';
   }
 }
@@ -1097,23 +1109,40 @@ function addGoal() {
   renderGoals();
 }
 
-async function connectBank() {
-  const { link_token } = await api('/api/plaid/link-token', { method: 'POST' });
+async function connectBank(opts = {}) {
+  const fromSetup = !!opts.fromSetup;
+  const res = await api('/api/plaid/link-token', { method: 'POST' });
+  linkedAccounts = linkedAccounts || {};
+  linkedAccounts.update_mode = res.update_mode;
   const handler = Plaid.create({
-    token: link_token,
+    token: res.link_token,
     onSuccess: async (public_token) => {
-      const res = await api('/api/plaid/exchange', { method: 'POST', body: JSON.stringify({ public_token }) });
-      if (res.data) state = res.data;
-      linkedAccounts = res.linked_accounts || null;
+      if (res.update_mode) return;
+      const ex = await api('/api/plaid/exchange', { method: 'POST', body: JSON.stringify({ public_token }) });
+      if (ex.data) state = ex.data;
+      linkedAccounts = ex.linked_accounts || null;
       renderLinkedAccountsPanels();
-      if (res.sync_ok === false) {
-        document.getElementById('sync-status').textContent = res.sync_error || 'Bank linked; sync failed — try Sync.';
-        showCcBanner(res.warnings || []);
+      const statusEl = document.getElementById('sync-status');
+      if (ex.sync_ok === false) {
+        if (statusEl) statusEl.textContent = ex.sync_error || 'Bank linked; sync failed — try Sync.';
+        showCcBanner(ex.warnings || []);
       } else {
-        document.getElementById('sync-status').textContent = 'Bank connected — sync finished.';
-        showCcBanner(res.warnings || []);
+        if (statusEl) statusEl.textContent = 'Bank connected — sync finished.';
+        showCcBanner(ex.warnings || []);
         updateSetupOverlay();
       }
+      if (fromSetup) {
+        const st = document.getElementById('setup-sync-status');
+        if (st) st.textContent = ex.sync_ok === false ? (ex.sync_error || 'Sync failed') : 'Bank connected.';
+        renderSetupTransactions();
+      }
+    },
+    onExit: async (err) => {
+      if (!res.update_mode || err) return;
+      if (fromSetup) await syncBankFromSetup();
+      else await syncBank();
+      renderLinkedAccountsPanels();
+      updateSetupOverlay();
     },
   });
   handler.open();
