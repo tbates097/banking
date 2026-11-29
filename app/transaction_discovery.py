@@ -38,19 +38,38 @@ def credit_card_account_ids(data: AppData) -> set[str]:
     return {c.account_id for c in data.credit_cards if c.account_id}
 
 
+def _bill_label_account_ids(data: AppData) -> set[str] | None:
+    ids = [i for i in (data.bill_label_account_ids or []) if i]
+    if not ids:
+        return None
+    cc = credit_card_account_ids(data)
+    allowed = {i for i in ids if i not in cc}
+    return allowed or None
+
+
 def bill_review_transactions(data: AppData) -> list[TransactionSnapshot]:
-    """Transactions shown in setup/review — checking first, else non–credit-card cache."""
-    ch = checking_transactions(data)
-    if ch:
-        return ch
+    """Transactions shown in setup/review — checking/depository only, never card spend."""
+    label_ids = _bill_label_account_ids(data)
+    if label_ids is not None and not data.bill_setup_complete:
+        return [
+            t
+            for t in data.transaction_cache
+            if not t.account_id or t.account_id in label_ids
+        ]
     if not data.bill_setup_complete:
         dep_ids = depository_review_account_ids(data)
         if dep_ids:
-            return [
+            dep_rows = [
                 t
                 for t in data.transaction_cache
                 if not t.account_id or t.account_id in dep_ids
             ]
+            if dep_rows:
+                return dep_rows
+    ch = checking_transactions(data)
+    if ch:
+        return ch
+    if not data.bill_setup_complete:
         cc = credit_card_account_ids(data)
         non_cc = [
             t
@@ -201,6 +220,7 @@ def review_diagnostics(data: AppData) -> dict[str, Any]:
         "depository_review_account_ids": sorted(
             depository_review_account_ids(data)
         ),
+        "bill_label_account_ids": list(data.bill_label_account_ids or []),
     }
 
 

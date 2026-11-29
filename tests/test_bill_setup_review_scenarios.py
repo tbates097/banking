@@ -177,6 +177,48 @@ def test_misclassified_checking_in_credit_cards_list_uses_payroll_inference():
     _assert_setup_shows_review(data, min_reviewable=150, min_ui_rows=50)
 
 
+def test_cc_payment_credits_do_not_become_bill_setup_account():
+    """Card payments (negative on credit) must not beat a depository account for review."""
+    from app.account_reconcile import depository_review_account_ids
+
+    cache = [
+        TransactionSnapshot(
+            transaction_id=f"cc-pay-{i}",
+            date=(date.today() - timedelta(days=i % 60)).isoformat(),
+            amount=-25.0,
+            name="Payment",
+            account_id=CC,
+        )
+        for i in range(40)
+    ]
+    cache += [_txn(i, CHK) for i in range(30)]
+    data = AppData(
+        bill_setup_complete=False,
+        credit_cards=[
+            CreditCardAccount(account_id=CC, name="Venture", mask="7567", source="plaid"),
+        ],
+        plaid_account_types={CHK: "depository", CC: "credit"},
+        transaction_cache=cache,
+    )
+    dep = depository_review_account_ids(data)
+    assert CC not in dep
+    assert CHK in dep
+    rows = bill_review_transactions(data)
+    assert all(t.account_id != CC for t in rows)
+
+
+def test_user_bill_label_accounts_override_inference():
+    data = AppData(
+        bill_setup_complete=False,
+        bill_label_account_ids=[CHK],
+        credit_cards=[CreditCardAccount(account_id=CC, name="Venture", source="plaid")],
+        transaction_cache=_large_cache(),
+    )
+    rows = bill_review_transactions(data)
+    assert len(rows) >= 140
+    assert all(t.account_id == CHK for t in rows if t.account_id)
+
+
 def test_heal_plaid_account_types_does_not_unhide_real_credit_card():
     data = AppData(
         credit_cards=[CreditCardAccount(account_id=CC, name="Visa", source="plaid")],

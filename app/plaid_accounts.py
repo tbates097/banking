@@ -1,0 +1,216 @@
+from __future__ import annotations
+
+from collections import Counter
+from datetime import datetime, timezone
+from typing import Any
+
+from app.credit_cards import is_credit_account
+from app.models import AppData, PlaidLinkedAccount
+
+
+def refresh_plaid_linked_accounts(
+    data: AppData, balance_accounts: list[dict[str, Any]]
+) -> None:
+    tx_counts = Counter(
+        t.account_id for t in data.transaction_cache if t.account_id
+    )
+    by_id = {a["account_id"]: a for a in balance_accounts if a.get("account_id")}
+    seen: set[str] = set()
+    rows: list[PlaidLinkedAccount] = []
+
+    for acct in balance_accounts:
+        aid = acct.get("account_id")
+        if not aid:
+            continue
+        seen.add(aid)
+        rows.append(
+            PlaidLinkedAccount(
+                account_id=aid,
+                name=acct.get("official_name") or acct.get("name") or "Account",
+                mask=acct.get("mask"),
+                type=(acct.get("type") or "").lower(),
+                subtype=(acct.get("subtype") or "").lower() or None,
+                txs_cached=tx_counts.get(aid, 0),
+            )
+        )
+
+    for aid, count in tx_counts.items():
+        if aid in seen:
+            continue
+        rows.append(
+            PlaidLinkedAccount(
+                account_id=aid,
+                name="Account",
+                mask=None,
+                type=data.plaid_account_types.get(aid, ""),
+                subtype=None,
+                txs_cached=count,
+            )
+        )
+
+    data.plaid_linked_accounts = rows
+    data.last_plaid_sync_at = datetime.now(timezone.utc).isoformat()
+
+    if not data.bill_label_account_ids and not data.bill_setup_complete:
+        data.bill_label_account_ids = default_bill_label_account_ids(data, rows)
+
+
+def default_bill_label_account_ids(
+    data: AppData, rows: list[PlaidLinkedAccount] | None = None
+) -> list[str]:
+    rows = rows if rows is not None else data.plaid_linked_accounts
+    cc = {c.account_id for c in data.credit_cards if c.account_id}
+    out: list[str] = []
+    for acct in rows:
+        if acct.account_id in cc:
+            continue
+        if acct.type == "depository":
+            out.append(acct.account_id)
+            continue
+        if data.plaid_account_types.get(acct.account_id) == "depository":
+            out.append(acct.account_id)
+    return out
+
+
+def validate_bill_account_alignment(data: AppData) -> list[str]:
+    """Ensure saved checking/label/import ids match cached transaction account ids."""
+    from app.account_reconcile import is_linked_credit_card
+
+    warnings: list[str] = []
+    cached = {t.account_id for t in data.transaction_cache if t.account_id}
+    if not cached:
+        return warnings
+
+    cc = {c.account_id for c in data.credit_cards if c.account_id}
+    linked_dep = {
+        a.account_id
+        for a in data.plaid_linked_accounts
+        if a.type == "depository" and a.account_id not in cc
+    }
+
+    if data.checking_account_id and is_linked_credit_card(
+        data, data.checking_account_id
+    ):
+        data.checking_account_id = None
+        data.checking_account_name = None
+        data.checking_account_mask = None
+        warnings.append(
+            "Cleared credit card set as primary checking — pick a depository account "
+            "under Connected accounts."
+        )
+
+    if (
+        data.checking_account_id
+        and data.checking_account_id not in cached
+        and linked_dep
+        and data.checking_account_id not in linked_dep
+    ):
+        data.checking_account_id = None
+        data.checking_account_name = None
+        data.checking_account_mask = None
+        warnings.append(
+            "Primary checking account had no transactions in cache — choose accounts "
+            "for your bill list under Connected accounts."
+        )
+
+    if data.bill_label_account_ids:
+        data.bill_label_account_ids = [
+            i
+            for i in data.bill_label_account_ids
+            if i in linked_dep or i in cached
+        ]
+
+    review_ids = set(data.bill_label_account_ids or [])
+    if not review_ids:
+        review_ids = linked_dep or set(data.transaction_import_account_ids or [])
+        review_ids -= cc
+
+    if review_ids and cached and not cached.intersection(review_ids):
+        acct_list = ", ".join(sorted(cached)[:3])
+        warnings.append(
+            "Transaction cache is on different account(s) than your bill-list accounts "
+            f"({acct_list}). Under Connected accounts, check the checking account(s) "
+            "with cached transactions, then sync again."
+        )
+        if data.checking_account_id and data.checking_account_id not in cached:
+            data.checking_account_id = None
+            data.checking_account_name = None
+            data.checking_account_mask = None
+
+    data.transaction_import_account_ids = [
+        i
+        for i in (data.transaction_import_account_ids or [])
+        if i and not is_linked_credit_card(data, i)
+    ]
+
+    return warnings
+
+
+def sync_freshness(data: AppData) -> dict[str, Any]:
+    stale = True
+    label = "Not synced yet"
+    if data.last_plaid_sync_at:
+        try:
+            ts = datetime.fromisoformat(
+                data.last_plaid_sync_at.replace("Z", "+00:00")
+            )
+            age_h = (datetime.now(timezone.utc) - ts).total_seconds() / 3600
+            stale = age_h > 36
+            label = (
+                f"Last sync {int(age_h)}h ago"
+                if age_h < 48
+                else f"Last sync {int(age_h // 24)}d ago"
+            )
+        except ValueError:
+            label = "Sync time unknown"
+    hist = data.last_transactions_sync_status or ""
+    if hist and hist != "HISTORICAL_UPDATE_COMPLETE":
+        stale = True
+        label = f"{label} · Plaid: {hist}"
+    elif hist:
+        label = f"{label} · {hist}"
+    return {
+        "stale": stale,
+        "label": label,
+        "last_plaid_sync_at": data.last_plaid_sync_at,
+        "last_transactions_sync_status": data.last_transactions_sync_status,
+        "bank_connected": bool(data.plaid_access_token_enc),
+    }
+
+
+def linked_accounts_payload(data: AppData) -> dict[str, Any]:
+    checking = data.checking_account_id
+    accounts = []
+    cc_ids = {c.account_id for c in data.credit_cards if c.account_id}
+    for acct in data.plaid_linked_accounts:
+        is_credit = (
+            acct.type == "credit"
+            or is_credit_account(
+                {
+                    "type": acct.type,
+                    "subtype": acct.subtype or "",
+                }
+            )
+            or acct.account_id in cc_ids
+        )
+        accounts.append(
+            {
+                "account_id": acct.account_id,
+                "name": acct.name,
+                "mask": acct.mask,
+                "type": acct.type,
+                "subtype": acct.subtype,
+                "txs_cached": acct.txs_cached,
+                "is_credit": is_credit,
+                "is_checking": acct.account_id == checking,
+                "bill_label_enabled": acct.account_id
+                in (data.bill_label_account_ids or []),
+            }
+        )
+    fresh = sync_freshness(data)
+    return {
+        **fresh,
+        "accounts": accounts,
+        "checking_account_id": checking,
+        "bill_label_account_ids": list(data.bill_label_account_ids or []),
+    }

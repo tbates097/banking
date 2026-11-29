@@ -70,6 +70,15 @@ class CcPayment(BaseModel):
     amt: float = 0.0
 
 
+class PlaidLinkedAccount(BaseModel):
+    account_id: str
+    name: str = "Account"
+    mask: str | None = None
+    type: str = ""
+    subtype: str | None = None
+    txs_cached: int = 0
+
+
 class CreditCardAccount(BaseModel):
     account_id: str
     name: str = "Credit card"
@@ -127,6 +136,9 @@ class AppData(BaseModel):
     plaid_account_types: dict[str, Literal["depository", "credit"]] = Field(
         default_factory=dict
     )
+    plaid_linked_accounts: list[PlaidLinkedAccount] = Field(default_factory=list)
+    last_plaid_sync_at: str | None = None
+    bill_label_account_ids: list[str] = Field(default_factory=list)
     last_transactions_sync_status: str | None = None
 
 

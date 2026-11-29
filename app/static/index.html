@@ -308,6 +308,12 @@
     padding: 24px 12px 48px;
   }
   #setup-overlay.open { display: flex; }
+  .setup-accts .acct-row, #bank-accounts-strip .acct-row {
+    display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+    padding:8px 10px; margin-bottom:6px; background:var(--raise); border-radius:8px;
+  }
+  .acct-type { font-size:11px; text-transform:uppercase; opacity:0.75; min-width:72px; }
+  .acct-stale { color: var(--warn, #c9a227); }
   .setup-panel {
     width: min(920px, 100%);
     max-height: none;
@@ -347,6 +353,7 @@
       </div>
     </div>
     <div id="setup-sync-status" class="hint" style="margin-bottom:6px;"></div>
+    <div id="setup-linked-accounts" class="setup-accts" style="margin-bottom:10px;"></div>
     <div id="setup-diagnostics" class="hint" style="margin-bottom:10px;"></div>
     <div id="setup-tx-list"></div>
   </article>
@@ -392,6 +399,12 @@
   </div>
 
   <div id="cc-plaid-banner" class="banner-warn"></div>
+
+  <article class="note" id="bank-accounts-card" style="margin-bottom:12px;display:none;">
+    <div class="note-caption">Connected accounts</div>
+    <p class="hint" id="bank-sync-freshness" style="margin:4px 0 8px;"></p>
+    <div id="bank-accounts-strip"></div>
+  </article>
 
   <div class="grid" id="main-grid">
     <article class="note span-2" id="checking-card">
@@ -486,6 +499,7 @@ let merchantReview = [];
 let merchantPendingReview = [];
 let transactionReview = [];
 let reviewDiagnostics = null;
+let linkedAccounts = null;
 let setupAutoSyncAttempted = false;
 
 async function api(path, opts={}) {
@@ -529,9 +543,71 @@ async function doLogout() {
   location.reload();
 }
 
+function renderLinkedAccountsPanels() {
+  const card = document.getElementById('bank-accounts-card');
+  const strip = document.getElementById('bank-accounts-strip');
+  const freshEl = document.getElementById('bank-sync-freshness');
+  const setupEl = document.getElementById('setup-linked-accounts');
+  if (!linkedAccounts || !linkedAccounts.bank_connected) {
+    if (card) card.style.display = 'none';
+    if (setupEl) setupEl.innerHTML = '';
+    return;
+  }
+  const accounts = linkedAccounts.accounts || [];
+  const freshCls = linkedAccounts.stale ? 'acct-stale' : '';
+  const freshNote = linkedAccounts.stale
+    ? 'Data may be stale — sync to refresh.'
+    : 'Data is up to date.';
+  const head = `<p class="hint ${freshCls}"><strong>${linkedAccounts.stale ? '●' : '○'}</strong> ${esc(linkedAccounts.label || 'Sync status unknown')} — ${freshNote}</p>`;
+  const inSetup = !state.bill_setup_complete;
+  const rowHtml = accounts.map((a) => {
+    const mask = a.mask ? ` ···${a.mask}` : '';
+    const typeTxt = a.is_credit ? 'Credit card' : (a.subtype || a.type || 'Account');
+    const txs = `${a.txs_cached} txns cached`;
+    const billChk = inSetup && a.type === 'depository' && !a.is_credit
+      ? `<label class="hint" style="margin-left:auto;"><input type="checkbox" ${a.bill_label_enabled ? 'checked' : ''} onchange="toggleBillLabelAccount('${a.account_id}', this.checked)"> Use for bill list</label>`
+      : (a.bill_label_enabled ? '<span class="hint" style="margin-left:auto;">Bill list</span>' : '');
+    const primary = a.is_checking ? '<span class="tag">Primary balance</span>' : '';
+    return `<div class="acct-row"><span class="acct-type">${esc(typeTxt)}</span><strong>${esc(a.name)}${mask}</strong> <span class="hint">${txs}</span> ${primary} ${billChk}</div>`;
+  }).join('');
+  if (card) {
+    card.style.display = accounts.length ? '' : 'none';
+    if (freshEl) freshEl.innerHTML = head;
+    if (strip) strip.innerHTML = accounts.length ? rowHtml : '<p class="hint">No accounts from Plaid yet — sync after connecting.</p>';
+  }
+  if (setupEl) {
+    setupEl.innerHTML = accounts.length
+      ? `<div class="note-caption">Connected accounts</div>${head}<p class="hint" style="margin:0 0 8px;">Plaid sends each account’s <strong>type</strong> (checking vs credit card). Choose which checking account(s) to use for your bill list — card purchases are excluded.</p>${rowHtml}`
+      : '<p class="hint">After sync, connected accounts will appear here with type and freshness.</p>';
+  }
+}
+
+async function toggleBillLabelAccount(accountId, enabled) {
+  const ids = (linkedAccounts?.accounts || [])
+    .filter((a) => a.bill_label_enabled)
+    .map((a) => a.account_id);
+  if (enabled && !ids.includes(accountId)) ids.push(accountId);
+  else if (!enabled) {
+    const i = ids.indexOf(accountId);
+    if (i >= 0) ids.splice(i, 1);
+  }
+  const res = await api('/api/plaid/bill-accounts', {
+    method: 'PATCH',
+    body: JSON.stringify({ account_ids: ids }),
+  });
+  state.bill_label_account_ids = res.bill_label_account_ids || [];
+  linkedAccounts = res.linked_accounts;
+  transactionReview = res.transaction_review || [];
+  reviewDiagnostics = res.review_diagnostics || null;
+  renderLinkedAccountsPanels();
+  renderSetupTransactions();
+  renderTransactionReview();
+}
+
 async function loadState() {
   const res = await api('/api/state');
   state = res.data;
+  linkedAccounts = res.linked_accounts || null;
   streamsMap = state.streams || {};
   manualBills = state.manual_bills || [];
   ccs = state.cc_payments || [];
@@ -553,6 +629,7 @@ async function loadState() {
   }
   document.getElementById('btn-reset-setup').style.display =
     state.plaid_item_id && state.bill_setup_complete ? '' : 'none';
+  renderLinkedAccountsPanels();
   updateSetupOverlay();
   updateReviewBanner(res.needs_review_count);
   renderReview();
@@ -566,6 +643,8 @@ async function loadState() {
       const tr = await api('/api/transactions/review');
       transactionReview = tr.transactions || [];
       reviewDiagnostics = tr.diagnostics || null;
+      linkedAccounts = tr.linked_accounts || linkedAccounts;
+      renderLinkedAccountsPanels();
       renderTransactionReview();
     } catch (e) {}
   }
@@ -691,7 +770,14 @@ function renderSetupTransactions() {
       `${d.transactions_in_review_window ?? rows.length} in review window (${d.window_start} – ${d.window_end}). ${d.checking_transactions_cached ?? 0} reviewable of ${d.raw_cache_size ?? 0} total cached${d.checking_only_cached != null && d.checking_only_cached !== d.checking_transactions_cached ? ` (${d.checking_only_cached} on linked checking)` : ''}.${st}${accts} ${labeled} payees labeled.`;
   }
   if (!rows.length) {
-    el.innerHTML = `<p class="hint">Click <strong>Sync from bank</strong> above. You should see checking/depository debits and credits here. If it stays empty, read any yellow warning banner (history still loading, or bad bank token — reconnect bank). Label recurring payees as <strong>Bill</strong> or <strong>Income</strong>; use <strong>Skip</strong> for one-offs.</p>`;
+    const d = reviewDiagnostics || {};
+    const cacheIds = d.accounts_in_cache || [];
+    const ccIds = d.credit_card_account_ids || [];
+    const cacheOnlyCards = cacheIds.length > 0 && cacheIds.every((id) => ccIds.includes(id));
+    const cardMsg = cacheOnlyCards
+      ? ' Cached transactions are only on credit card accounts (e.g. Venture). Reconnect your bank in Plaid and include your <strong>checking</strong> account — card purchases are not used to build your bill list.'
+      : '';
+    el.innerHTML = `<p class="hint">Click <strong>Sync from bank</strong> above. You should see checking/depository debits and credits here.${cardMsg} If it stays empty, read any yellow warning banner (history still loading, or bad bank token — reconnect bank). Label recurring payees as <strong>Bill</strong> or <strong>Income</strong>; use <strong>Skip</strong> for one-offs.</p>`;
     return;
   }
   el.innerHTML = rows.map((t, i) => `
@@ -1016,8 +1102,18 @@ async function connectBank() {
   const handler = Plaid.create({
     token: link_token,
     onSuccess: async (public_token) => {
-      await api('/api/plaid/exchange', { method: 'POST', body: JSON.stringify({ public_token }) });
-      document.getElementById('sync-status').textContent = 'Bank connected. Run Sync.';
+      const res = await api('/api/plaid/exchange', { method: 'POST', body: JSON.stringify({ public_token }) });
+      if (res.data) state = res.data;
+      linkedAccounts = res.linked_accounts || null;
+      renderLinkedAccountsPanels();
+      if (res.sync_ok === false) {
+        document.getElementById('sync-status').textContent = res.sync_error || 'Bank linked; sync failed — try Sync.';
+        showCcBanner(res.warnings || []);
+      } else {
+        document.getElementById('sync-status').textContent = 'Bank connected — sync finished.';
+        showCcBanner(res.warnings || []);
+        updateSetupOverlay();
+      }
     },
   });
   handler.open();
@@ -1032,6 +1128,8 @@ async function syncBank() {
     creditCards = state.credit_cards || [];
     transactionReview = res.transaction_review || [];
     reviewDiagnostics = res.review_diagnostics || null;
+    linkedAccounts = res.linked_accounts || linkedAccounts;
+    renderLinkedAccountsPanels();
     showCcBanner(res.warnings);
     document.getElementById('bal').value = state.balance;
     document.getElementById('pc-amt').value = state.income?.paycheck_amount ?? '';

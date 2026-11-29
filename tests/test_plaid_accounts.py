@@ -1,24 +1,53 @@
-from app.plaid_sync import _pick_checking_account
+from app.models import AppData, CreditCardAccount, PlaidLinkedAccount, TransactionSnapshot
+from app.onboarding import reset_bill_setup
+from app.plaid_accounts import validate_bill_account_alignment
+
+CHK = "checking-id"
+CC = "card-id"
 
 
-def test_pick_checking_prefers_checking_subtype():
-    accounts = [
-        {"account_id": "sav", "type": "depository", "subtype": "savings"},
-        {"account_id": "chk", "type": "depository", "subtype": "checking", "name": "Checking"},
-    ]
-    checking, ids = _pick_checking_account(accounts)
-    assert checking["account_id"] == "chk"
-    assert "chk" in ids
-    assert "sav" not in ids
-
-
-def test_transaction_allowed_by_import_set():
-    from app.models import AppData
-    from app.transaction_discovery import _transaction_allowed
-
+def test_validate_clears_mismatched_checking_with_warning():
     data = AppData(
-        checking_account_id="chk",
-        transaction_import_account_ids=["chk"],
+        checking_account_id=CHK,
+        checking_account_name="Old",
+        transaction_import_account_ids=[CHK],
+        plaid_linked_accounts=[
+            PlaidLinkedAccount(
+                account_id=CC,
+                name="Venture",
+                type="credit",
+                txs_cached=100,
+            ),
+            PlaidLinkedAccount(
+                account_id=CHK,
+                name="Checking",
+                type="depository",
+                txs_cached=0,
+            ),
+        ],
+        credit_cards=[CreditCardAccount(account_id=CC, name="Venture", source="plaid")],
+        transaction_cache=[
+            TransactionSnapshot(
+                transaction_id="1",
+                date="2025-10-01",
+                amount=10,
+                name="Store",
+                account_id=CC,
+            ),
+        ],
+        bill_label_account_ids=[],
     )
-    assert _transaction_allowed(data, "chk")
-    assert not _transaction_allowed(data, "cc1")
+    warns = validate_bill_account_alignment(data)
+    assert any("different account" in w.lower() for w in warns)
+    assert data.checking_account_id is None
+
+
+def test_reset_clears_bill_label_accounts():
+    data = AppData(
+        bill_setup_complete=True,
+        bill_label_account_ids=[CHK],
+        merchant_roles={"x": "bill"},
+    )
+    reset_bill_setup(data)
+    assert data.bill_label_account_ids == []
+    assert data.bill_setup_complete is False

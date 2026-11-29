@@ -32,6 +32,22 @@ def heal_plaid_account_types(data: AppData) -> None:
             data.plaid_account_types[aid] = "depository"
 
 
+PAYROLL_INFLOW_MIN = 400.0
+
+
+def _payroll_inflow_stats(
+    data: AppData,
+) -> tuple[Counter[str], Counter[str]]:
+    """Plaid checking: large negative amounts are deposits; on cards they are usually payments."""
+    counts: Counter[str] = Counter()
+    sums: Counter[str] = Counter()
+    for t in data.transaction_cache:
+        if t.account_id and t.amount < -PAYROLL_INFLOW_MIN:
+            counts[t.account_id] += 1
+            sums[t.account_id] += abs(t.amount)
+    return counts, sums
+
+
 def depository_review_account_ids(data: AppData) -> set[str]:
     cc = _credit_card_account_ids(data)
     cached = {t.account_id for t in data.transaction_cache if t.account_id}
@@ -45,10 +61,19 @@ def depository_review_account_ids(data: AppData) -> set[str]:
     if not cached:
         return set()
 
+    payroll_counts, payroll_sums = _payroll_inflow_stats(data)
+    if payroll_counts:
+        best = max(
+            payroll_counts.keys(),
+            key=lambda a: (payroll_counts[a], payroll_sums[a]),
+        )
+        if best not in cc or payroll_counts[best] >= 2:
+            return {best}
+
     inflow_counts: Counter[str] = Counter()
     inflow_sums: Counter[str] = Counter()
     for t in data.transaction_cache:
-        if t.account_id and t.amount < 0:
+        if t.account_id and t.amount < 0 and t.account_id not in cc:
             inflow_counts[t.account_id] += 1
             inflow_sums[t.account_id] += abs(t.amount)
     if inflow_counts:

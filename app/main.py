@@ -30,6 +30,7 @@ from app.transaction_discovery import (
     review_diagnostics,
     transaction_review_items,
 )
+from app.plaid_accounts import linked_accounts_payload
 from app.plaid_sync import (
     create_link_token,
     exchange_public_token,
@@ -68,6 +69,10 @@ class StreamPatch(BaseModel):
 
 class MerchantPatch(BaseModel):
     role: str
+
+
+class BillLabelAccountsBody(BaseModel):
+    account_ids: list[str]
 
 
 @app.get("/")
@@ -127,6 +132,7 @@ def get_state(request: Request):
         "data": data.model_dump(mode="json"),
         "needs_review_count": needs_review_count(data),
         "plaid_configured": get_settings().plaid_configured,
+        "linked_accounts": linked_accounts_payload(data),
     }
 
 
@@ -187,18 +193,31 @@ def plaid_exchange(body: ExchangeBody, request: Request):
     data.bill_setup_complete = False
     data.plaid_transactions_cursor = None
     data.transaction_cache = []
+    sync_error: str | None = None
+    sync_warnings: list[str] = []
     try:
         result = sync_from_plaid(data)
         data = result.data
-    except Exception:
-        pass
+        sync_warnings = list(result.warnings)
+    except Exception as e:
+        sync_error = str(e)
     save_app_data_flexible(data)
-    return {
+    payload: dict[str, Any] = {
         "ok": True,
         "item_id": item_id,
         "bill_setup_complete": False,
         "data": data.model_dump(mode="json"),
+        "sync_ok": sync_error is None,
     }
+    if sync_error:
+        payload["sync_error"] = sync_error
+        payload["warnings"] = [
+            f"Bank linked, but the first sync failed: {sync_error}. Use Sync on the main screen.",
+        ]
+    elif sync_warnings:
+        payload["warnings"] = sync_warnings
+        payload["linked_accounts"] = linked_accounts_payload(data)
+    return payload
 
 
 @app.post("/api/plaid/sync")
@@ -230,8 +249,39 @@ def plaid_sync(request: Request):
         "merchant_review": merchant_review,
         "transaction_review": tx_review,
         "review_diagnostics": review_diagnostics(data),
+        "linked_accounts": linked_accounts_payload(data),
         "plan": plan_payload,
         "plan_error": plan_error,
+    }
+
+
+@app.get("/api/plaid/connection")
+def plaid_connection(request: Request):
+    _auth(request)
+    data = load_app_data_flexible()
+    return linked_accounts_payload(data)
+
+
+@app.patch("/api/plaid/bill-accounts")
+def patch_bill_label_accounts(body: BillLabelAccountsBody, request: Request):
+    _auth(request)
+    data = load_app_data_flexible()
+    cc = {c.account_id for c in data.credit_cards if c.account_id}
+    pick = set(body.account_ids)
+    data.bill_label_account_ids = [
+        a.account_id
+        for a in data.plaid_linked_accounts
+        if a.account_id in pick
+        and a.type == "depository"
+        and a.account_id not in cc
+    ]
+    save_app_data_flexible(data)
+    return {
+        "ok": True,
+        "bill_label_account_ids": data.bill_label_account_ids,
+        "linked_accounts": linked_accounts_payload(data),
+        "transaction_review": transaction_review_items(data),
+        "review_diagnostics": review_diagnostics(data),
     }
 
 
@@ -298,6 +348,7 @@ def transactions_review(request: Request):
     return {
         "transactions": transaction_review_items(data),
         "diagnostics": review_diagnostics(data),
+        "linked_accounts": linked_accounts_payload(data),
         "needs_review_count": needs_review_count(data),
     }
 
