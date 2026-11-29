@@ -177,6 +177,27 @@ def merge_stream(
     return rec
 
 
+def account_display_label(data: AppData, account_id: str | None) -> str:
+    if account_id and account_id == data.checking_account_id:
+        name = data.checking_account_name or "Checking"
+        if data.checking_account_mask:
+            return f"{name} ···{data.checking_account_mask}"
+        return name
+    if not account_id and data.checking_account_id:
+        name = data.checking_account_name or "Checking"
+        if data.checking_account_mask:
+            return f"{name} ···{data.checking_account_mask}"
+        return name
+    if account_id:
+        for c in data.credit_cards:
+            if c.account_id == account_id:
+                mask = f" ···{c.mask}" if c.mask else ""
+                return f"{c.name}{mask}"
+        tail = account_id[-4:] if len(account_id) >= 4 else account_id
+        return f"Account ···{tail}"
+    return "Bank account"
+
+
 def credit_card_account_ids(data: AppData) -> set[str]:
     return {c.account_id for c in data.credit_cards if c.account_id}
 

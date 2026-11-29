@@ -12,6 +12,7 @@ from plaid.model.transactions_sync_request_options import TransactionsSyncReques
 
 from app.models import AppData, Cadence, StreamRecord, StreamRole, TransactionSnapshot
 from app.stream_review import (
+    account_display_label,
     merge_stream,
     normalize_merchant,
     parse_plaid_date,
@@ -312,6 +313,7 @@ def merchant_review_items(data: AppData) -> list[dict[str, Any]]:
         suggestion = suggest_role(
             g.direction, None, g.display_name, data.merchant_blocklist
         )
+        acct_id = data.checking_account_id
         out.append(
             {
                 "norm": norm,
@@ -324,6 +326,8 @@ def merchant_review_items(data: AppData) -> list[dict[str, Any]]:
                 "suggested_role": suggestion or stream.suggested_role if stream else suggestion,
                 "stream_id": stream.stream_id if stream else sid,
                 "needs_review": needs,
+                "account_id": acct_id,
+                "account_label": account_display_label(data, acct_id),
             }
         )
     out.sort(key=lambda x: (-x["average_amount"], x["display_name"]))

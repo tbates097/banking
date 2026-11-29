@@ -10,6 +10,7 @@ from app.stream_review import (
     needs_review_count,
     parse_plaid_date,
     plaid_stream_to_record,
+    account_display_label,
     stream_belongs_to_checking,
 )
 
@@ -83,6 +84,19 @@ def test_new_stream_pending():
     assert merged.review_status in ("pending", "auto_suggested")
     assert merged.role == "unclassified"
     assert merged.needs_review is True
+
+
+def test_account_display_label_checking():
+    data = AppData(
+        checking_account_id="chk1",
+        checking_account_name="Premier Checking",
+        checking_account_mask="1234",
+    )
+    assert account_display_label(data, "chk1") == "Premier Checking ···1234"
+    data.credit_cards.append(
+        CreditCardAccount(account_id="cc1", name="Visa", mask="9999", source="plaid")
+    )
+    assert account_display_label(data, "cc1") == "Visa ···9999"
 
 
 def test_stream_belongs_to_checking_excludes_credit_card():

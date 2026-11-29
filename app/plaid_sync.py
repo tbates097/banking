@@ -118,6 +118,10 @@ def sync_from_plaid(data: AppData) -> SyncResult:
         if a.get("type") == "depository" and a.get("subtype") == "checking":
             checking = a
             data.checking_account_id = a["account_id"]
+            data.checking_account_name = (
+                a.get("official_name") or a.get("name") or "Checking"
+            )
+            data.checking_account_mask = a.get("mask")
             cur = (a.get("balances") or {}).get("current")
             if cur is not None:
                 data.balance = float(cur)

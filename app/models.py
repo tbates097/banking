@@ -114,6 +114,8 @@ class AppData(BaseModel):
     plaid_access_token_enc: str | None = None
     plaid_item_id: str | None = None
     checking_account_id: str | None = None
+    checking_account_name: str | None = None
+    checking_account_mask: str | None = None
     project_through: str | None = None
     plaid_transactions_cursor: str | None = None
     transactions_lookback_days: int = 180

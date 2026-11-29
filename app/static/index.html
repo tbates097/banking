@@ -574,6 +574,25 @@ function openReview() {
   document.getElementById('review-wrap').scrollIntoView({ behavior: 'smooth' });
 }
 
+function accountLabelForReview(accountId, serverLabel) {
+  if (serverLabel) return serverLabel;
+  if (!accountId) {
+    if (state.checking_account_name) {
+      const m = state.checking_account_mask ? ` ···${state.checking_account_mask}` : '';
+      return state.checking_account_name + m;
+    }
+    return state.checking_account_id ? 'Checking' : 'Bank account';
+  }
+  if (accountId === state.checking_account_id) {
+    const name = state.checking_account_name || 'Checking';
+    const m = state.checking_account_mask ? ` ···${state.checking_account_mask}` : '';
+    return name + m;
+  }
+  const card = (creditCards || []).find(c => c.account_id === accountId);
+  if (card) return (card.name || 'Card') + (card.mask ? ` ···${card.mask}` : '');
+  return 'Account ···' + accountId.slice(-4);
+}
+
 function renderMerchantReview() {
   const el = document.getElementById('merchant-review-list');
   if (!el) return;
@@ -587,6 +606,7 @@ function renderMerchantReview() {
     <div class="review-note">
       <strong>${esc(m.display_name)}</strong>
       <span class="tag">${m.direction}</span>
+      <span class="tag">${esc(accountLabelForReview(m.account_id, m.account_label))}</span>
       <div class="hint">${f(m.average_amount)} avg · ${m.cadence} · ${m.count} payments · recent ${(m.recent_dates||[]).join(', ')}</div>
       ${m.suggested_role ? `<div class="hint">Suggested: ${m.suggested_role}</div>` : ''}
       <div class="review-actions">
@@ -645,6 +665,7 @@ function renderReview() {
     <div class="review-note ${s.updated_from_bank ? 'updated' : ''}">
       <strong>${esc(s.merchant_name || s.description)}</strong>
       <span class="tag">${s.direction}</span>
+      <span class="tag">${esc(accountLabelForReview(s.account_id || state.checking_account_id, null))}</span>
       ${s.updated_from_bank ? '<span class="tag tag-warn">Updated</span>' : ''}
       <div class="hint">${f(s.amount)} last (avg ${f(s.average_amount)}) · ${s.frequency} · next ${s.next_date || '—'} · ${s.category || ''} · ${s.plaid_status || ''}</div>
       ${s.suggested_role ? `<div class="hint">Suggested: ${s.suggested_role}</div>` : ''}
