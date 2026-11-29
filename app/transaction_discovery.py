@@ -29,6 +29,28 @@ def _import_account_ids(data: AppData) -> set[str]:
     return ids
 
 
+def credit_card_account_ids(data: AppData) -> set[str]:
+    return {c.account_id for c in data.credit_cards if c.account_id}
+
+
+def bill_review_transactions(data: AppData) -> list[TransactionSnapshot]:
+    """Transactions shown in setup/review — checking first, else non–credit-card cache."""
+    ch = checking_transactions(data)
+    if ch:
+        return ch
+    cc = credit_card_account_ids(data)
+    non_cc = [
+        t
+        for t in data.transaction_cache
+        if not t.account_id or t.account_id not in cc
+    ]
+    if non_cc and not data.bill_setup_complete:
+        return non_cc
+    if data.transaction_cache and not data.bill_setup_complete:
+        return list(data.transaction_cache)
+    return ch
+
+
 def checking_transactions(data: AppData) -> list[TransactionSnapshot]:
     ids = _import_account_ids(data)
     if not ids:
@@ -71,7 +93,7 @@ def transaction_review_window(data: AppData) -> tuple[date, date]:
 def transaction_review_items(data: AppData) -> list[dict[str, Any]]:
     start, end = transaction_review_window(data)
     out: list[dict[str, Any]] = []
-    for t in checking_transactions(data):
+    for t in bill_review_transactions(data):
         pd = parse_plaid_date(t.date)
         if not pd or pd < start or pd > end:
             continue
@@ -110,7 +132,7 @@ def unreviewed_transactions_count(data: AppData) -> int:
 
 def review_diagnostics(data: AppData) -> dict[str, Any]:
     start, end = transaction_review_window(data)
-    checking = checking_transactions(data)
+    checking = bill_review_transactions(data)
     in_window = [
         t
         for t in checking
@@ -133,7 +155,8 @@ def review_diagnostics(data: AppData) -> dict[str, Any]:
         "window_start": start.isoformat(),
         "window_end": end.isoformat(),
         "lookback_days": data.transactions_lookback_days,
-        "checking_transactions_cached": len(checking),
+        "checking_transactions_cached": len(bill_review_transactions(data)),
+        "checking_only_cached": len(checking_transactions(data)),
         "transactions_in_review_window": len(in_window),
         "unreviewed_in_window": unreviewed_transactions_count(data),
         "merchant_groups_lookback": len(groups_180),

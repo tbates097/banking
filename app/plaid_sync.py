@@ -21,6 +21,7 @@ from plaid.model.transactions_recurring_get_request import (
 
 from dataclasses import dataclass, field
 
+from app.account_reconcile import reconcile_accounts_from_transactions
 from app.config import get_settings
 from app.credit_cards import merge_credit_cards_from_plaid
 from app.income_infer import infer_income
@@ -176,6 +177,8 @@ def sync_from_plaid(data: AppData) -> SyncResult:
 
     data, tx_warn = sync_transactions(client, access, data)
     warnings.extend(tx_warn)
+    data, rec_warn = reconcile_accounts_from_transactions(data, balance_accounts)
+    warnings.extend(rec_warn)
 
     rec_kw: dict[str, Any] = {"access_token": access}
     if data.checking_account_id:

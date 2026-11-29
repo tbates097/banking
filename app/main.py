@@ -285,6 +285,16 @@ def onboarding_reset(request: Request):
 def transactions_review(request: Request):
     _auth(request)
     data = load_app_data_flexible()
+    save = False
+    from app.transaction_discovery import checking_transactions
+
+    if data.transaction_cache and not checking_transactions(data):
+        from app.account_reconcile import reconcile_accounts_from_transactions
+
+        data, _ = reconcile_accounts_from_transactions(data, [])
+        save = True
+    if save:
+        save_app_data_flexible(data)
     return {
         "transactions": transaction_review_items(data),
         "diagnostics": review_diagnostics(data),
