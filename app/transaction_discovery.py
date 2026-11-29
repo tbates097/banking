@@ -39,8 +39,17 @@ def review_window_dates(today: date | None = None) -> tuple[date, date]:
     return start, today
 
 
+def transaction_review_window(data: AppData) -> tuple[date, date]:
+    """Wider history during initial bill setup; two months after setup is done."""
+    today = date.today()
+    if not data.bill_setup_complete:
+        start = today - timedelta(days=data.transactions_lookback_days)
+        return start, today
+    return review_window_dates(today)
+
+
 def transaction_review_items(data: AppData) -> list[dict[str, Any]]:
-    start, end = review_window_dates()
+    start, end = transaction_review_window(data)
     out: list[dict[str, Any]] = []
     for t in checking_transactions(data):
         pd = parse_plaid_date(t.date)
@@ -80,7 +89,7 @@ def unreviewed_transactions_count(data: AppData) -> int:
 
 
 def review_diagnostics(data: AppData) -> dict[str, Any]:
-    start, end = review_window_dates()
+    start, end = transaction_review_window(data)
     checking = checking_transactions(data)
     in_window = [
         t
@@ -100,8 +109,10 @@ def review_diagnostics(data: AppData) -> dict[str, Any]:
         if infer_cadence(g.dates) == "unknown":
             skipped_cadence += 1
     return {
+        "bill_setup_complete": data.bill_setup_complete,
         "window_start": start.isoformat(),
         "window_end": end.isoformat(),
+        "lookback_days": data.transactions_lookback_days,
         "checking_transactions_cached": len(checking),
         "transactions_in_review_window": len(in_window),
         "unreviewed_in_window": unreviewed_transactions_count(data),
@@ -355,7 +366,10 @@ def discover_stream_candidates(data: AppData) -> AppData:
             is_active=True,
         )
         data.streams[sid] = merge_stream(
-            data.streams.get(sid), inc, data.merchant_blocklist
+            data.streams.get(sid),
+            inc,
+            data.merchant_blocklist,
+            heuristics_enabled=data.bill_setup_complete,
         )
     return data
 

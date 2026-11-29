@@ -180,7 +180,10 @@ def test_blocklist_on_patch():
 
 
 def test_merge_assigns_blocklisted():
-    data = AppData(merchant_blocklist=[normalize_merchant("Netflix")])
+    data = AppData(
+        merchant_blocklist=[normalize_merchant("Netflix")],
+        bill_setup_complete=True,
+    )
     raw = {
         "stream_id": "n1",
         "merchant_name": "Netflix",

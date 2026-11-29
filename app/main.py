@@ -23,6 +23,7 @@ from app.planner import (
     plan_input_from_app,
     project_through_after_next_payday,
 )
+from app.onboarding import complete_bill_setup, reset_bill_setup
 from app.transaction_discovery import (
     apply_merchant_patch,
     merchant_review_items,
@@ -183,8 +184,9 @@ def plaid_exchange(body: ExchangeBody, request: Request):
     access, item_id = exchange_public_token(body.public_token)
     data = load_app_data_flexible()
     data = store_token(data, access, item_id)
+    data.bill_setup_complete = False
     save_app_data_flexible(data)
-    return {"ok": True, "item_id": item_id}
+    return {"ok": True, "item_id": item_id, "bill_setup_complete": False}
 
 
 @app.post("/api/plaid/sync")
@@ -227,6 +229,42 @@ def merchants_review(request: Request):
     data = load_app_data_flexible()
     return {
         "merchants": merchant_review_items(data),
+        "needs_review_count": needs_review_count(data),
+    }
+
+
+@app.post("/api/onboarding/complete")
+def onboarding_complete(request: Request):
+    _auth(request)
+    data = load_app_data_flexible()
+    data = complete_bill_setup(data)
+    plan_payload: dict[str, Any] | None = None
+    try:
+        plan_payload = compute_plan(plan_input_from_app(data))
+    except ValueError:
+        plan_payload = None
+    save_app_data_flexible(data)
+    return {
+        "ok": True,
+        "bill_setup_complete": True,
+        "data": data.model_dump(mode="json"),
+        "plan": plan_payload,
+        "transaction_review": transaction_review_items(data),
+        "needs_review_count": needs_review_count(data),
+    }
+
+
+@app.post("/api/onboarding/reset")
+def onboarding_reset(request: Request):
+    _auth(request)
+    data = load_app_data_flexible()
+    data = reset_bill_setup(data)
+    save_app_data_flexible(data)
+    return {
+        "ok": True,
+        "bill_setup_complete": False,
+        "data": data.model_dump(mode="json"),
+        "transaction_review": transaction_review_items(data),
         "needs_review_count": needs_review_count(data),
     }
 

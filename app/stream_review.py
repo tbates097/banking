@@ -111,6 +111,8 @@ def merge_stream(
     existing: StreamRecord | None,
     incoming: StreamRecord,
     blocklist: list[str],
+    *,
+    heuristics_enabled: bool = True,
 ) -> StreamRecord:
     if existing:
         inc = incoming
@@ -160,6 +162,13 @@ def merge_stream(
         rec.role = "ignored"
         rec.review_status = "confirmed"
         rec.needs_review = False
+        return rec
+
+    if not heuristics_enabled:
+        rec.role = "unclassified"
+        rec.review_status = "pending"
+        rec.needs_review = True
+        rec.suggested_role = None
         return rec
 
     suggestion = suggest_role(
@@ -256,7 +265,11 @@ def merge_plaid_streams(
     data: AppData,
     inflows: list[dict[str, Any]],
     outflows: list[dict[str, Any]],
+    *,
+    heuristics_enabled: bool | None = None,
 ) -> AppData:
+    if heuristics_enabled is None:
+        heuristics_enabled = data.bill_setup_complete
     seen: set[str] = set()
     for raw in outflows:
         if not _recurring_stream_for_checking(data, raw):
@@ -265,7 +278,10 @@ def merge_plaid_streams(
         seen.add(sid)
         inc = plaid_stream_to_record(raw, "outflow")
         data.streams[sid] = merge_stream(
-            data.streams.get(sid), inc, data.merchant_blocklist
+            data.streams.get(sid),
+            inc,
+            data.merchant_blocklist,
+            heuristics_enabled=heuristics_enabled,
         )
     for raw in inflows:
         if not _recurring_stream_for_checking(data, raw):
@@ -274,7 +290,10 @@ def merge_plaid_streams(
         seen.add(sid)
         inc = plaid_stream_to_record(raw, "inflow")
         data.streams[sid] = merge_stream(
-            data.streams.get(sid), inc, data.merchant_blocklist
+            data.streams.get(sid),
+            inc,
+            data.merchant_blocklist,
+            heuristics_enabled=heuristics_enabled,
         )
     for sid, rec in list(data.streams.items()):
         if sid not in seen and rec.plaid_status:

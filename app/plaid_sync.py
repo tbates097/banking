@@ -149,7 +149,8 @@ def sync_from_plaid(data: AppData) -> SyncResult:
     inflows = [_d(s) for s in rec["inflow_streams"]]
     outflows = [_d(s) for s in rec["outflow_streams"]]
     data = merge_plaid_streams(data, inflows, outflows)
-    data = discover_stream_candidates(data)
+    if data.bill_setup_complete:
+        data = discover_stream_candidates(data)
     data = apply_merchant_roles(data)
     reopen_auto_classifications(data)
     data = infer_income(data)

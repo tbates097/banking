@@ -66,7 +66,10 @@ def stream_effective_role(s: StreamRecord) -> str | None:
 
 
 def planning_streams(
-    streams: list[StreamRecord], *, include_suggested: bool = True
+    streams: list[StreamRecord],
+    *,
+    include_suggested: bool = True,
+    setup_complete: bool = True,
 ) -> list[StreamRecord]:
     out: list[StreamRecord] = []
     for s in streams:
@@ -75,6 +78,8 @@ def planning_streams(
         if s.role in ("not_recurring", "ignored"):
             continue
         if s.review_status == "confirmed" and s.role in ("bill", "income"):
+            if not setup_complete and not s.user_confirmed:
+                continue
             out.append(s)
             continue
         if not include_suggested:
@@ -123,6 +128,7 @@ def plan_input_from_app(data: AppData) -> PlanInput:
         streams=list(data.streams.values()),
         goals=data.goals,
         project_through=horizon,
+        bill_setup_complete=data.bill_setup_complete,
     )
 
 
@@ -402,7 +408,11 @@ def affordable_contribution(
         return 0.0
     target = parse_date(goal.target_date)
     far = add_days(max(target, parse_date(inp.project_through)), 42)
-    streams = planning_streams(inp.streams)
+    streams = planning_streams(
+        inp.streams,
+        include_suggested=inp.bill_setup_complete,
+        setup_complete=inp.bill_setup_complete,
+    )
 
     other_savings: list[Event] = []
     for g in inp.goals:
@@ -466,8 +476,12 @@ def compute_plan(inp: PlanInput) -> dict[str, Any]:
     if tgt <= today:
         raise ValueError("project_through must be in the future")
 
-    streams = planning_streams(inp.streams)
-    suggested_count = count_suggested_in_plan(inp.streams)
+    streams = planning_streams(
+        inp.streams,
+        include_suggested=inp.bill_setup_complete,
+        setup_complete=inp.bill_setup_complete,
+    )
+    suggested_count = count_suggested_in_plan(inp.streams) if inp.bill_setup_complete else 0
     far_out = add_days(tgt, 42)
     pc_next = (
         parse_date(inp.income.paycheck_next)

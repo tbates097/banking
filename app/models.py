@@ -119,8 +119,9 @@ class AppData(BaseModel):
     checking_account_mask: str | None = None
     project_through: str | None = None
     plaid_transactions_cursor: str | None = None
-    transactions_lookback_days: int = 180
+    transactions_lookback_days: int = 365
     merchant_roles: dict[str, StreamRole] = Field(default_factory=dict)
+    bill_setup_complete: bool = False
     transaction_cache: list[TransactionSnapshot] = Field(default_factory=list)
 
 
@@ -134,3 +135,4 @@ class PlanInput(BaseModel):
     streams: list[StreamRecord]
     goals: list[SavingsGoal] = Field(default_factory=list)
     project_through: str
+    bill_setup_complete: bool = False

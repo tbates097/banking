@@ -296,6 +296,24 @@
     z-index: 50;
   }
   #login-overlay.hide { display: none; }
+  #setup-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(10, 12, 14, 0.92);
+    display: none;
+    align-items: flex-start;
+    justify-content: center;
+    z-index: 40;
+    overflow-y: auto;
+    padding: 24px 12px 48px;
+  }
+  #setup-overlay.open { display: flex; }
+  .setup-panel {
+    width: min(920px, 100%);
+    max-height: none;
+  }
+  .setup-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  #setup-tx-list { max-height: 55vh; overflow-y: auto; }
   .login-note { width: min(340px, 92vw); text-align: center; }
   .login-note input { width: 100%; margin: 12px 0; height: 40px; }
   .login-note .btn-go { width: 100%; }
@@ -311,6 +329,23 @@
 </style>
 </head>
 <body>
+
+<div id="setup-overlay">
+  <article class="note setup-panel">
+    <div class="setup-head">
+      <div>
+        <div class="wordmark">Build your bill list</div>
+        <p class="hint" id="setup-hint" style="margin:6px 0 0;">No auto-guessing yet — label payees from your checking history, then finish setup.</p>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn" onclick="syncBank()">Refresh from bank</button>
+        <button class="btn btn-go" onclick="finishBillSetup()">Finish setup →</button>
+      </div>
+    </div>
+    <div id="setup-diagnostics" class="hint" style="margin-bottom:10px;"></div>
+    <div id="setup-tx-list"></div>
+  </article>
+</div>
 
 <div id="login-overlay">
   <div class="note login-note">
@@ -347,6 +382,7 @@
     <button class="btn" onclick="addGoal()">+ Goal</button>
     <button class="btn" onclick="addManualCard()">+ Card</button>
     <button class="btn" onclick="addCC()">+ Payment</button>
+    <button class="btn" id="btn-reset-setup" onclick="resetBillSetup()" style="display:none;">Reset bill setup</button>
     <span id="sync-status"></span>
   </div>
 
@@ -410,7 +446,7 @@
 
     <div class="span-2" id="review-wrap">
       <div class="note-caption" style="margin-bottom:8px;">Review queue</div>
-      <p class="hint" style="margin-top:0;">All checking transactions from last month and this month — classify payees once; we remember the name next sync.</p>
+      <p class="hint" style="margin-top:0;">New recurring items suggested after setup — confirm or skip. Use Reset bill setup to rebuild from scratch.</p>
       <div id="review-diagnostics" class="hint" style="margin-bottom:8px;"></div>
       <div id="transaction-review-list"></div>
       <div class="feed-divider" style="margin:12px 0 8px;">Recurring streams (from bank)</div>
@@ -434,6 +470,7 @@ let state = {
   streams: {},
   goals: [],
   project_through: null,
+  bill_setup_complete: false,
 };
 let manualBills = [];
 let ccs = [];
@@ -508,6 +545,9 @@ async function loadState() {
     document.getElementById('sync-status').textContent = 'Bank connected — Sync to refresh.';
     btnConn.textContent = 'Reconnect bank';
   }
+  document.getElementById('btn-reset-setup').style.display =
+    state.plaid_item_id && state.bill_setup_complete ? '' : 'none';
+  updateSetupOverlay();
   updateReviewBanner(res.needs_review_count);
   renderReview();
   renderBillsUi();
@@ -596,11 +636,72 @@ function accountLabelForReview(accountId, serverLabel) {
   return 'Account ···' + accountId.slice(-4);
 }
 
+function updateSetupOverlay() {
+  const el = document.getElementById('setup-overlay');
+  const show = state.plaid_item_id && state.bill_setup_complete === false;
+  el.classList.toggle('open', show);
+  if (show) renderSetupTransactions();
+}
+
+function renderSetupTransactions() {
+  const el = document.getElementById('setup-tx-list');
+  const diag = document.getElementById('setup-diagnostics');
+  if (!el) return;
+  const rows = transactionReview || [];
+  if (reviewDiagnostics) {
+    const d = reviewDiagnostics;
+    diag.textContent = `Showing checking transactions ${d.window_start} – ${d.window_end} (${d.lookback_days || 365} day load). ${Object.keys(state.merchant_roles || {}).length} payees labeled.`;
+  }
+  if (!rows.length) {
+    el.innerHTML = '<p class="hint">Run Sync to load transaction history (up to ~12 months).</p>';
+    return;
+  }
+  el.innerHTML = rows.map((t, i) => `
+    <div class="review-note ${t.needs_review ? '' : 'updated'}" style="margin-bottom:8px;">
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <strong>${esc(t.display_name)}</strong>
+        <span class="hint">${ds(t.date)} · ${t.direction === 'inflow' ? fs(t.amount) : '-' + f(t.amount)}</span>
+      </div>
+      <span class="tag">${esc(accountLabelForReview(t.account_id, t.account_label))}</span>
+      ${t.merchant_role ? `<span class="tag">saved: ${esc(t.merchant_role)}</span>` : ''}
+      <div class="review-actions">
+        <button class="btn btn-sm" onclick="classifyTxn(${i},'bill')">Bill</button>
+        <button class="btn btn-sm" onclick="classifyTxn(${i},'income')">Income</button>
+        <button class="btn btn-sm" onclick="classifyTxn(${i},'not_recurring')">Skip</button>
+      </div>
+    </div>`).join('');
+}
+
+async function finishBillSetup() {
+  const res = await api('/api/onboarding/complete', { method: 'POST' });
+  state = res.data;
+  state.bill_setup_complete = true;
+  streamsMap = state.streams || {};
+  transactionReview = res.transaction_review || [];
+  updateSetupOverlay();
+  document.getElementById('btn-reset-setup').style.display = '';
+  if (res.plan) renderPlan(res.plan);
+  await saveState();
+}
+
+async function resetBillSetup() {
+  if (!confirm('Clear all bill/income labels and rebuild from transactions?')) return;
+  const res = await api('/api/onboarding/reset', { method: 'POST' });
+  state = res.data;
+  streamsMap = state.streams || {};
+  transactionReview = res.transaction_review || [];
+  updateSetupOverlay();
+  document.getElementById('btn-reset-setup').style.display = 'none';
+  await saveState();
+  if (state.plaid_item_id) await syncBank();
+}
+
 function renderReviewDiagnostics() {
   const el = document.getElementById('review-diagnostics');
   if (!el || !reviewDiagnostics) { if (el) el.textContent = ''; return; }
   const d = reviewDiagnostics;
-  el.textContent = `${d.transactions_in_review_window ?? 0} checking txns (${d.window_start} – ${d.window_end}) · ${d.unreviewed_in_window ?? 0} unclassified · ${d.groups_skipped_unknown_cadence ?? 0} merchant patterns skipped (unknown cadence) · cache ${d.checking_transactions_cached ?? 0}`;
+  const mode = d.bill_setup_complete === false ? 'setup' : 'ongoing';
+  el.textContent = `${d.transactions_in_review_window ?? 0} checking txns (${d.window_start} – ${d.window_end}, ${mode}) · ${d.unreviewed_in_window ?? 0} unclassified · cache ${d.checking_transactions_cached ?? 0}`;
 }
 
 function renderTransactionReview() {
@@ -647,8 +748,10 @@ async function classifyMerchant(norm, role) {
   renderTransactionReview();
   renderReview();
   renderBillsUi();
+  updateSetupOverlay();
   await saveState();
   if (res.plan) renderPlan(res.plan);
+  if (state.bill_setup_complete) document.getElementById('btn-reset-setup').style.display = '';
 }
 
 function streamList() {
@@ -906,7 +1009,10 @@ async function syncBank() {
       status += ' Plan through next payday.';
     }
     document.getElementById('sync-status').textContent = status;
-    if ((transactionReview||[]).some(t => t.needs_review) || res.needs_review_count) openReview();
+    updateSetupOverlay();
+    document.getElementById('btn-reset-setup').style.display =
+      state.bill_setup_complete ? '' : 'none';
+    if (state.bill_setup_complete && ((transactionReview||[]).some(t => t.needs_review) || res.needs_review_count)) openReview();
     await saveState();
   } catch (e) {
     document.getElementById('sync-status').textContent = e.message;
@@ -988,6 +1094,7 @@ async function calc() {
     streams: streamList(),
     goals: goals.filter(g => g.active !== false),
     project_through: document.getElementById('tgt').value,
+    bill_setup_complete: !!state.bill_setup_complete,
   };
   const res = await api('/api/plan', { method: 'POST', body: JSON.stringify(body) });
   renderPlan(res);
