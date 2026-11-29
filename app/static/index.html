@@ -3,195 +3,417 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Cash Flow Payment Planner</title>
+<title>CashFlow</title>
 <script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js"></script>
 <style>
+  :root {
+    --bg: #000;
+    --card: #111;
+    --raise: #0a0a0a;
+    --note: #161616;
+    --fg: #f5f5f5;
+    --mute: #c7c7c7;
+    --dim: #8a8a8a;
+    --line: #2a2a2a;
+    --edge: #3a3a3a;
+    --hover: #1c1c1c;
+    --go-bg: #fff;
+    --go-fg: #000;
+    --good: #4ade80;
+    --bad: #fb7185;
+    --warn: #fbbf24;
+    --accent: #34c759;
+    --radius: 12px;
+    --font: "Courier New", Courier, monospace;
+  }
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f5f5f3; color: #1a1a1a; font-size: 15px; }
-  .page { max-width: 820px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
-  h1 { font-size: 22px; font-weight: 500; margin-bottom: 4px; }
-  .sub { font-size: 14px; color: #666; margin-bottom: 1.25rem; }
-  .sec { margin-bottom: 1.5rem; }
-  .sec-title { font-size: 11px; font-weight: 600; color: #888; text-transform: uppercase; letter-spacing: .07em; margin-bottom: 10px; }
-  .card { background: #fff; border: 1px solid #e5e5e5; border-radius: 12px; padding: 1rem 1.25rem; }
-  .row { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
-  .row:last-child { margin-bottom: 0; }
-  label { font-size: 13px; color: #666; white-space: nowrap; }
-  input, select { height: 36px; border: 1px solid #ddd; border-radius: 8px; padding: 0 10px; font-size: 14px; background: #fafafa; color: #1a1a1a; outline: none; }
-  input:focus, select:focus { border-color: #aaa; background: #fff; }
-  input[type=number] { width: 120px; }
-  input[type=text] { flex: 1; min-width: 100px; }
-  input[type=date] { width: 152px; }
-  .btn { height: 36px; padding: 0 14px; font-size: 13px; border: 1px solid #ddd; border-radius: 8px; background: #fff; color: #333; cursor: pointer; }
-  .btn:hover { background: #f5f5f5; }
-  .btn-dark { background: #1a1a1a; color: #fff; border-color: #1a1a1a; }
-  .btn-dark:hover { background: #333; }
-  .btn-sm { height: 30px; font-size: 12px; padding: 0 10px; }
-  .banner { background: #fef9c3; border: 1px solid #fde047; border-radius: 12px; padding: 12px 1rem; margin-bottom: 1rem; display: none; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-  .banner.show { display: flex; }
-  .grid-bills { display: grid; grid-template-columns: 64px 1fr 110px 32px; gap: 8px; align-items: center; padding: 4px 0; }
-  .grid-cc { display: grid; grid-template-columns: 152px 1fr 110px 32px; gap: 8px; align-items: center; padding: 4px 0; }
-  .th { display: grid; gap: 8px; font-size: 11px; color: #999; text-transform: uppercase; letter-spacing: .05em; padding: 0 0 6px; border-bottom: 1px solid #eee; margin-bottom: 4px; }
-  .review-card { border: 1px solid #eee; border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; background: #fafafa; }
-  .review-card.updated { border-color: #fbbf24; background: #fffbeb; }
-  .review-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
-  .rm { width: 28px; height: 28px; border: none; background: none; color: #aaa; cursor: pointer; font-size: 16px; border-radius: 6px; }
-  .rm:hover { background: #fee2e2; color: #dc2626; }
-  .divider { border: none; border-top: 1px solid #e5e5e5; margin: 2rem 0; }
-  .metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
-  .metric { background: #f5f5f3; border-radius: 8px; padding: .875rem 1rem; }
-  .metric-label { font-size: 12px; color: #888; margin-bottom: 4px; }
-  .metric-value { font-size: 22px; font-weight: 500; }
-  .good { color: #16a34a; }
-  .bad { color: #dc2626; }
-  .warn { color: #d97706; }
-  .wb { background: #f9f9f7; border: 1px solid #e5e5e5; border-radius: 12px; padding: .875rem 1rem; margin-bottom: 10px; }
-  .tl-head { display: grid; grid-template-columns: 84px 1fr 90px 100px; gap: 8px; font-size: 11px; color: #999; text-transform: uppercase; padding: 0 8px 6px; border-bottom: 1px solid #eee; }
-  .tl-row { display: grid; grid-template-columns: 84px 1fr 90px 100px; gap: 8px; padding: 7px 8px; border-bottom: 1px solid #f0f0f0; font-size: 13px; align-items: center; }
-  .tag { font-size: 10px; padding: 1px 6px; border-radius: 4px; background: #eee; margin-left: 6px; }
-  #login-overlay { position: fixed; inset: 0; background: #f5f5f3; display: flex; align-items: center; justify-content: center; z-index: 50; }
+  html { color-scheme: dark; }
+  body {
+    font-family: var(--font);
+    background: var(--bg);
+    color: var(--fg);
+    font-size: 14px;
+    line-height: 1.5;
+    min-height: 100vh;
+  }
+  .shell { max-width: 1100px; margin: 0 auto; padding: 1rem 1rem 4rem; }
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 1rem;
+    margin-bottom: 1rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .wordmark { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.02em; }
+  .subtle { font-size: 11px; color: var(--dim); margin-top: 4px; max-width: 420px; line-height: 1.4; }
+
+  .cmd-row {
+    display: flex;
+    gap: 10px;
+    align-items: stretch;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+  }
+  .cmd-field {
+    flex: 1;
+    min-width: 200px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--raise);
+    border: 1px solid var(--edge);
+    border-radius: 999px;
+    padding: 0 16px;
+    height: 44px;
+  }
+  .cmd-field label { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; white-space: nowrap; }
+  .cmd-field input[type=date] { border: none; background: transparent; color: var(--fg); flex: 1; min-width: 120px; font-family: var(--font); font-size: 14px; outline: none; height: 100%; }
+
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 1.25rem; align-items: center; }
+  #sync-status { font-size: 11px; color: var(--dim); margin-left: 4px; }
+
+  .btn {
+    height: 36px;
+    padding: 0 14px;
+    font-family: var(--font);
+    font-size: 12px;
+    border: 1px solid var(--edge);
+    border-radius: 999px;
+    background: var(--card);
+    color: var(--fg);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn:hover { background: var(--hover); }
+  .btn-go { background: var(--go-bg); color: var(--go-fg); border-color: var(--go-bg); font-weight: 700; height: 44px; padding: 0 20px; }
+  .btn-go:hover { background: var(--mute); border-color: var(--mute); }
+  .btn-sm { height: 28px; font-size: 11px; padding: 0 10px; }
+  .btn-icon {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #btn-review-pill { display: none; border-color: var(--warn); color: var(--warn); }
+  #btn-review-pill.show { display: inline-block; }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 12px;
+  }
+  .span-2 { grid-column: span 2; }
+  @media (max-width: 640px) {
+    .span-2 { grid-column: span 1; }
+  }
+
+  .note {
+    background: var(--note);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+  }
+  .note.edge-review { border-color: var(--warn); }
+  .note.edge-income { border-color: rgba(34, 197, 94, .45); }
+  .note-caption { font-size: 10px; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; margin-bottom: 8px; }
+  .note-big {
+    font-size: clamp(1.75rem, 4vw, 2.25rem);
+    font-weight: 700;
+    line-height: 1.1;
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: var(--fg);
+    font-family: var(--font);
+    outline: none;
+  }
+  .note-big:focus { color: var(--mute); }
+  .note-foot { margin-top: 10px; font-size: 12px; color: var(--dim); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .note-foot input { width: 90px; }
+
+  input, select {
+    height: 32px;
+    border: 1px solid var(--edge);
+    border-radius: 6px;
+    padding: 0 8px;
+    font-size: 13px;
+    font-family: var(--font);
+    background: var(--raise);
+    color: var(--fg);
+    outline: none;
+  }
+  input:focus, select:focus { border-color: var(--mute); }
+  input[type=number] { width: 100px; }
+  input[type=text] { flex: 1; min-width: 60px; }
+  input[type=date] { width: 140px; }
+  input[type=checkbox] { width: auto; height: auto; accent-color: var(--accent); }
+
+  .income-line { margin-bottom: 14px; }
+  .income-line:last-child { margin-bottom: 0; }
+  .income-label { font-size: 10px; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 4px; }
+  .income-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .income-amt { font-size: 1.25rem; font-weight: 700; width: 110px; }
+  .stamp { font-size: 11px; color: var(--dim); }
+
+  .bill-row, .pay-row, .card-row, .tl-note {
+    display: grid;
+    grid-template-columns: 44px 1fr 100px 28px;
+    gap: 6px;
+    align-items: center;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 13px;
+  }
+  .bill-row:last-child, .pay-row:last-child, .card-row:last-child { border-bottom: none; }
+  .pay-row { grid-template-columns: 130px 1fr 90px 28px; }
+
+  .card-row {
+    grid-template-columns: 1fr 100px auto auto 28px;
+    gap: 6px;
+  }
+
+  .tag {
+    font-size: 10px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: rgba(34, 197, 94, .1);
+    color: var(--good);
+    margin-left: 4px;
+    text-transform: uppercase;
+  }
+  .tag-manual { background: rgba(163, 163, 163, .15); color: var(--mute); }
+  .tag-plaid { background: rgba(56, 189, 248, .1); color: #38bdf8; }
+  .tag-warn { background: rgba(245, 158, 11, .1); color: var(--warn); }
+
+  .rm {
+    width: 28px;
+    height: 28px;
+    border: none;
+    background: transparent;
+    color: var(--dim);
+    cursor: pointer;
+    font-size: 18px;
+    border-radius: 6px;
+    font-family: var(--font);
+  }
+  .rm:hover { background: rgba(251, 113, 133, .15); color: var(--bad); }
+
+  .hint { font-size: 11px; color: var(--dim); margin-top: 6px; line-height: 1.4; }
+  .audit-toggle { display: block; margin-bottom: 10px; font-size: 11px; color: var(--dim); }
+
+  .review-note {
+    border: 1px solid var(--warn);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    margin-bottom: 10px;
+    background: rgba(245, 158, 11, .06);
+  }
+  .review-note.updated { border-color: var(--warn); }
+  .review-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+  #review-wrap { display: none; }
+  #review-wrap.open { display: block; }
+
+  .banner-warn {
+    grid-column: 1 / -1;
+    background: rgba(245, 158, 11, .08);
+    border: 1px solid rgba(245, 158, 11, .35);
+    border-radius: var(--radius);
+    padding: 10px 14px;
+    font-size: 12px;
+    color: var(--warn);
+    display: none;
+  }
+  .banner-warn.show { display: block; }
+
+  .feed-divider {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 1.5rem 0 .75rem;
+    color: var(--dim);
+    font-size: 10px;
+    letter-spacing: .2em;
+    text-transform: uppercase;
+  }
+  .feed-divider::before, .feed-divider::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--line);
+  }
+
+  .metric-note {
+    background: var(--note);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+  }
+  .metric-label { font-size: 10px; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 6px; }
+  .metric-value { font-size: 1.5rem; font-weight: 700; }
+  .good { color: var(--good); }
+  .bad { color: var(--bad); }
+  .warn { color: var(--warn); }
+
+  .win-note {
+    background: var(--note);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+  }
+  .win-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+
+  .tl-note {
+    grid-column: span 2;
+    display: grid;
+    grid-template-columns: 72px 1fr auto auto;
+    gap: 10px;
+    padding: 8px 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    margin-bottom: 6px;
+    background: var(--raise);
+    font-size: 13px;
+  }
+  @media (max-width: 640px) {
+    .tl-note { grid-column: span 1; grid-template-columns: 64px 1fr; }
+    .tl-note .tl-amt, .tl-note .tl-bal { grid-column: 2; text-align: left !important; }
+  }
+  .tl-date { font-size: 11px; color: var(--dim); }
+
+  #login-overlay {
+    position: fixed;
+    inset: 0;
+    background: var(--bg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 50;
+  }
   #login-overlay.hide { display: none; }
-  #results { display: none; }
-  .hint { font-size: 12px; color: #888; margin-top: 6px; }
-  #review-section { display: none; }
-  #review-section.open { display: block; }
+  .login-note { width: min(340px, 92vw); text-align: center; }
+  .login-note input { width: 100%; margin: 12px 0; height: 40px; }
+  .login-note .btn-go { width: 100%; }
+  #login-err { color: var(--bad); }
+
+  #results-zone { display: none; grid-column: 1 / -1; }
+  #results-zone.open {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 12px;
+  }
+  #timeline-feed { grid-column: 1 / -1; }
 </style>
 </head>
 <body>
+
 <div id="login-overlay">
-  <div class="card" style="width:320px;">
-    <h1 style="margin-bottom:12px;">Sign in</h1>
-    <input type="password" id="login-pw" placeholder="App password" style="width:100%;margin-bottom:10px;">
-    <button class="btn btn-dark" style="width:100%;" onclick="doLogin()">Continue</button>
-    <p id="login-err" class="hint" style="color:#dc2626;"></p>
+  <div class="note login-note">
+    <div class="wordmark">CashFlow</div>
+    <p class="hint" style="margin-top:8px;">Sign in with your app password</p>
+    <input type="password" id="login-pw" placeholder="App password" autocomplete="current-password">
+    <button class="btn btn-go" onclick="doLogin()">Continue</button>
+    <p id="login-err" class="hint"></p>
   </div>
 </div>
 
-<div class="page">
-  <div class="row" style="justify-content:space-between;">
+<div class="shell">
+  <header class="topbar">
     <div>
-      <h1>Cash flow payment planner</h1>
-      <p class="sub">Safe-to-spend uses lookahead through the next pay period. Confirm bills from your bank before they affect projections.</p>
+      <div class="wordmark">CashFlow</div>
+      <p class="subtle">Safe-to-spend uses lookahead through the next pay period. Confirm bank streams before they affect projections.</p>
     </div>
-    <button class="btn btn-sm" onclick="doLogout()">Log out</button>
+    <button class="btn btn-icon" onclick="doLogout()" title="Log out">⎋</button>
+  </header>
+
+  <div class="cmd-row">
+    <div class="cmd-field">
+      <label for="tgt">Through</label>
+      <input type="date" id="tgt">
+    </div>
+    <button class="btn btn-go" onclick="calc()">Calculate →</button>
   </div>
 
-  <div class="row" style="margin-bottom:1rem;">
+  <div class="pills">
     <button class="btn" id="btn-connect" onclick="connectBank()">Connect bank</button>
-    <button class="btn" onclick="syncBank()">Sync from bank</button>
-    <span id="sync-status" class="hint"></span>
+    <button class="btn" onclick="syncBank()">Sync</button>
+    <button class="btn" id="btn-review-pill" onclick="openReview()"><span id="review-count">0</span> review</button>
+    <button class="btn" onclick="addManualBill()">+ Bill</button>
+    <button class="btn" onclick="addGoal()">+ Goal</button>
+    <button class="btn" onclick="addManualCard()">+ Card</button>
+    <button class="btn" onclick="addCC()">+ Payment</button>
+    <span id="sync-status"></span>
   </div>
 
-  <div id="review-banner" class="banner">
-    <span><strong id="review-count">0</strong> streams need review</span>
-    <button class="btn btn-sm" onclick="openReview()">Review now</button>
-  </div>
+  <div id="cc-plaid-banner" class="banner-warn"></div>
 
-  <div class="sec" id="review-section">
-    <div class="sec-title">Review queue</div>
-    <div class="card" id="review-list"></div>
-  </div>
-
-  <div class="sec">
-    <div class="sec-title">Starting point</div>
-    <div class="card">
-      <div class="row">
-        <label>Current checking balance ($)</label>
-        <input type="number" id="bal" min="0" step="50">
+  <div class="grid" id="main-grid">
+    <article class="note span-2" id="checking-card">
+      <div class="note-caption">Checking</div>
+      <input type="number" class="note-big" id="bal" min="0" step="50" onchange="saveState()">
+      <div class="note-foot">
+        <span>buffer</span>
+        <input type="number" id="buf" min="0" step="50" value="500" onchange="saveState()">
       </div>
-      <div class="row">
-        <label>Safety buffer ($)</label>
-        <input type="number" id="buf" min="0" step="50" value="500">
-      </div>
-    </div>
-  </div>
+    </article>
 
-  <div class="sec">
-    <div class="sec-title">Income</div>
-    <div class="card">
-      <div class="row">
-        <label>Paycheck ($)</label>
-        <input type="number" id="pc-amt" min="0" step="50">
-        <label>Next payday</label>
-        <input type="date" id="pc-next">
+    <article class="note edge-income">
+      <div class="note-caption">Income</div>
+      <div class="income-line">
+        <div class="income-label">Paycheck</div>
+        <div class="income-row">
+          <span>$</span>
+          <input type="number" class="income-amt" id="pc-amt" min="0" step="50" onchange="saveState()">
+        </div>
+        <div class="income-row" style="margin-top:6px;">
+          <span class="stamp">next ·</span>
+          <input type="date" id="pc-next" onchange="saveState()">
+        </div>
       </div>
-      <div class="row">
-        <label>Rental income ($)</label>
-        <input type="number" id="r-amt" min="0" step="50">
-        <label>Day of month</label>
-        <input type="number" id="r-day" min="1" max="28" style="width:70px;">
+      <div class="income-line">
+        <div class="income-label">Rent</div>
+        <div class="income-row">
+          <span>$</span>
+          <input type="number" class="income-amt" id="r-amt" min="0" step="50" onchange="saveState()">
+          <span class="stamp">· day</span>
+          <input type="number" id="r-day" min="1" max="28" style="width:56px;" onchange="saveState()">
+        </div>
       </div>
-    </div>
-  </div>
+    </article>
 
-  <div class="sec">
-    <div class="sec-title">Recurring bills (confirmed + manual)</div>
-    <div class="card">
-      <label class="hint" style="display:block;margin-bottom:8px;"><input type="checkbox" id="show-all-streams" onchange="renderBillsUi()"> Show all synced streams (audit)</label>
-      <div class="th grid-bills"><div>Day</div><div>Description</div><div>Amount</div><div></div></div>
+    <article class="note span-2" id="bills-card">
+      <div class="note-caption">Bills</div>
+      <label class="audit-toggle"><input type="checkbox" id="show-all-streams" onchange="renderBillsUi()"> Show all synced streams (audit)</label>
       <div id="bills-list"></div>
-      <button class="btn" style="margin-top:10px;" onclick="addManualBill()">+ Add manual bill</button>
-    </div>
-  </div>
+    </article>
 
-  <div class="sec">
-    <div class="sec-title">Savings goals</div>
-    <div class="card" id="goals-list"></div>
-    <button class="btn" style="margin-top:10px;" onclick="addGoal()">+ Add goal</button>
-  </div>
+    <article class="note" id="goals-card">
+      <div class="note-caption">Goals</div>
+      <div id="goals-list"></div>
+    </article>
 
-  <div class="sec">
-    <div class="sec-title">Credit card balances</div>
-    <div id="cc-plaid-banner" class="banner"></div>
-    <div class="card">
-      <p class="hint" style="margin-bottom:10px;">From Plaid when your bank shares them, or add cards manually. Suggestions use these balances with safe-to-spend each pay window.</p>
+    <article class="note span-2" id="cards-card">
+      <div class="note-caption">Credit cards</div>
       <div id="credit-cards-list"></div>
-      <button class="btn" style="margin-top:10px;" onclick="addManualCard()">+ Add card manually</button>
-    </div>
-  </div>
+    </article>
 
-  <div class="sec">
-    <div class="sec-title">Planned credit card payments</div>
-    <div class="card">
-      <p class="hint" style="margin-bottom:10px;">Payments you're committing to from checking. These reduce your running balance and affect safe-to-spend.</p>
-      <div class="th grid-cc"><div>Date</div><div>Note</div><div>Amount</div><div></div></div>
+    <article class="note span-2">
+      <div class="note-caption">Planned card payments</div>
+      <p class="hint" style="margin-top:0;margin-bottom:8px;">Committed from checking — reduces balance and safe-to-spend.</p>
       <div id="cc-list"></div>
-      <button class="btn" style="margin-top:10px;" onclick="addCC()">+ Add payment</button>
-    </div>
-  </div>
+    </article>
 
-  <div class="sec">
-    <div class="sec-title">Project through date</div>
-    <div class="card">
-      <div class="row">
-        <label>Show timeline through</label>
-        <input type="date" id="tgt">
-        <button class="btn btn-dark" onclick="calc()">Calculate</button>
-      </div>
+    <div class="span-2" id="review-wrap">
+      <div class="note-caption" style="margin-bottom:8px;">Review queue</div>
+      <div id="review-list"></div>
     </div>
-  </div>
 
-  <div id="results">
-    <hr class="divider">
-    <div class="sec">
-      <div class="sec-title">Summary</div>
-      <div class="metric-grid" id="mg"></div>
-    </div>
-    <div class="sec">
-      <div class="sec-title">Goal guidance</div>
-      <div id="goal-results"></div>
-    </div>
-    <div class="sec">
-      <div class="sec-title">Pay windows</div>
-      <div id="wins"></div>
-    </div>
-    <div class="sec">
-      <div class="sec-title">Full timeline</div>
-      <div class="card">
-        <div class="tl-head"><div>Date</div><div>Description</div><div style="text-align:right">Amount</div><div style="text-align:right">Balance</div></div>
-        <div id="tl"></div>
-      </div>
-    </div>
+    <div id="results-zone"></div>
   </div>
 </div>
 
@@ -245,6 +467,7 @@ async function doLogin() {
     await api('/api/login', { method: 'POST', body: JSON.stringify({ password: pw }) });
     document.getElementById('login-overlay').classList.add('hide');
     await loadState();
+    setDefaultDates();
   } catch (e) {
     document.getElementById('login-err').textContent = e.message || 'Login failed';
   }
@@ -278,6 +501,7 @@ async function loadState() {
   renderCC();
   renderCreditCards();
   renderGoals();
+  setDefaultDates();
 }
 
 async function saveState() {
@@ -315,12 +539,13 @@ function setDefaultDates() {
 
 function updateReviewBanner(n) {
   document.getElementById('review-count').textContent = n;
-  document.getElementById('review-banner').classList.toggle('show', n > 0);
+  document.getElementById('btn-review-pill').classList.toggle('show', n > 0);
+  if (n === 0) document.getElementById('review-wrap').classList.remove('open');
 }
 
 function openReview() {
-  document.getElementById('review-section').classList.add('open');
-  document.getElementById('review-section').scrollIntoView({ behavior: 'smooth' });
+  document.getElementById('review-wrap').classList.add('open');
+  document.getElementById('review-wrap').scrollIntoView({ behavior: 'smooth' });
 }
 
 function streamList() {
@@ -330,25 +555,28 @@ function streamList() {
 function renderReview() {
   const el = document.getElementById('review-list');
   const pending = streamList().filter(s => s.needs_review);
-  if (!pending.length) { el.innerHTML = '<p class="hint">No streams waiting for review.</p>'; return; }
+  if (!pending.length) {
+    el.innerHTML = '<p class="hint">No streams waiting for review.</p>';
+    return;
+  }
   el.innerHTML = pending.map(s => `
-    <div class="review-card ${s.updated_from_bank ? 'updated' : ''}">
+    <div class="review-note ${s.updated_from_bank ? 'updated' : ''}">
       <strong>${esc(s.merchant_name || s.description)}</strong>
       <span class="tag">${s.direction}</span>
-      ${s.updated_from_bank ? '<span class="tag" style="background:#fef9c3">Updated from bank</span>' : ''}
+      ${s.updated_from_bank ? '<span class="tag tag-warn">Updated</span>' : ''}
       <div class="hint">${f(s.amount)} last (avg ${f(s.average_amount)}) · ${s.frequency} · next ${s.next_date || '—'} · ${s.category || ''} · ${s.plaid_status || ''}</div>
       ${s.suggested_role ? `<div class="hint">Suggested: ${s.suggested_role}</div>` : ''}
       <div class="review-actions">
         <button class="btn btn-sm" onclick="classify('${s.stream_id}','bill')">Confirm bill</button>
         <button class="btn btn-sm" onclick="classify('${s.stream_id}','income')">Confirm income</button>
         <button class="btn btn-sm" onclick="dismiss('${s.stream_id}',false)">Not a bill</button>
-        <button class="btn btn-sm" onclick="dismiss('${s.stream_id}',true)">Not a bill + block merchant</button>
-        ${s.updated_from_bank ? `<button class="btn btn-sm" onclick="ack('${s.stream_id}')">Acknowledge update</button>` : ''}
+        <button class="btn btn-sm" onclick="dismiss('${s.stream_id}',true)">Block merchant</button>
+        ${s.updated_from_bank ? `<button class="btn btn-sm" onclick="ack('${s.stream_id}')">Acknowledge</button>` : ''}
       </div>
     </div>`).join('');
 }
 
-function esc(s) { return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+function esc(s) { return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;'); }
 
 async function classify(id, role) {
   const res = await api(`/api/streams/${id}`, { method: 'PATCH', body: JSON.stringify({ role }) });
@@ -387,15 +615,19 @@ function renderBillsUi() {
       rows.push({ kind:'audit', s, day: '—', desc: `[${s.role}/${s.review_status}] ${s.merchant_name||s.description}`, amt: s.amount });
     }
   }
+  if (!rows.length) {
+    document.getElementById('bills-list').innerHTML = '<p class="hint">No bills yet. Use + Bill or confirm from review.</p>';
+    return;
+  }
   document.getElementById('bills-list').innerHTML = rows.map(r => {
     if (r.kind === 'manual') return manualRow(r.i, r.b);
-    if (r.kind === 'audit') return `<div class="grid-bills hint" style="opacity:.85"><div>—</div><div>${esc(r.desc)}</div><div>${f(r.amt)}</div><div></div></div>`;
-    return `<div class="grid-bills"><div>${r.day}</div><div>${esc(r.desc)} <span class="tag">bank</span></div><div>${f(r.amt)}</div><div></div></div>`;
+    if (r.kind === 'audit') return `<div class="bill-row hint"><div>—</div><div>${esc(r.desc)}</div><div>${f(r.amt)}</div><div></div></div>`;
+    return `<div class="bill-row"><div>${r.day}</div><div>${esc(r.desc)} <span class="tag tag-plaid">bank</span></div><div>${f(r.amt)}</div><div></div></div>`;
   }).join('');
 }
 
 function manualRow(i, b) {
-  return `<div class="grid-bills">
+  return `<div class="bill-row">
     <input type="number" min="1" max="31" value="${b.day}" onchange="manualBills[${i}].day=+this.value;saveState()">
     <input type="text" value="${esc(b.desc)}" onchange="manualBills[${i}].desc=this.value;saveState()">
     <input type="number" min="0" step="0.01" value="${b.amt}" onchange="manualBills[${i}].amt=+this.value;saveState()">
@@ -409,8 +641,13 @@ function addManualBill() {
 }
 
 function renderCC() {
-  document.getElementById('cc-list').innerHTML = ccs.map((p,i) => `
-    <div class="grid-cc">
+  const el = document.getElementById('cc-list');
+  if (!ccs.length) {
+    el.innerHTML = '<p class="hint">No planned payments.</p>';
+    return;
+  }
+  el.innerHTML = ccs.map((p,i) => `
+    <div class="pay-row">
       <input type="date" value="${p.date||''}" onchange="ccs[${i}].date=this.value;saveState()">
       <input type="text" value="${esc(p.note)}" placeholder="Card" onchange="ccs[${i}].note=this.value;saveState()">
       <input type="number" min="0" step="0.01" value="${p.amt}" onchange="ccs[${i}].amt=+this.value;saveState()">
@@ -427,30 +664,29 @@ function addCC() {
 function showCcBanner(messages) {
   const el = document.getElementById('cc-plaid-banner');
   if (!messages || !messages.length) { el.classList.remove('show'); el.innerHTML = ''; return; }
-  el.innerHTML = messages.map(m => `<span>${esc(m)}</span>`).join(' ');
+  el.innerHTML = messages.map(m => esc(m)).join(' · ');
   el.classList.add('show');
 }
 
 function renderCreditCards() {
   const el = document.getElementById('credit-cards-list');
   if (!creditCards.length) {
-    el.innerHTML = '<p class="hint">No cards yet. Sync from bank or add manually.</p>';
+    el.innerHTML = '<p class="hint">No cards yet. Sync or use + Card.</p>';
     return;
   }
   creditCards.sort((a,b) => a.pay_priority - b.pay_priority);
   el.innerHTML = creditCards.map((c, i) => `
-    <div class="row" style="align-items:center;border-bottom:1px solid #eee;padding:8px 0;">
-      <div style="flex:1;">
-        <strong>${esc(c.name)}</strong> ${c.mask ? '····'+esc(c.mask) : ''}
-        <span class="tag">${c.source || 'manual'}</span>
+    <div class="card-row">
+      <div>
+        <strong>${esc(c.name)}</strong>${c.mask ? ' ····'+esc(c.mask) : ''}
+        <span class="tag ${c.source === 'plaid' ? 'tag-plaid' : 'tag-manual'}">${c.source || 'manual'}</span>
       </div>
-      <label>Balance $</label>
-      <input type="number" step="0.01" min="0" value="${c.balance}" style="width:110px;"
-        ${c.source === 'plaid' ? 'title="Updates on sync from bank"' : ''}
+      <input type="number" step="0.01" min="0" value="${c.balance}" style="width:100%;"
+        ${c.source === 'plaid' ? 'title="Updates on sync"' : ''}
         onchange="creditCards[${i}].balance=+this.value;saveState()">
       <button class="btn btn-sm" onclick="moveCard(${i},-1)" title="Pay first">↑</button>
       <button class="btn btn-sm" onclick="moveCard(${i},1)" title="Pay later">↓</button>
-      ${c.source === 'manual' ? `<button class="rm" onclick="creditCards.splice(${i},1);renderCreditCards();saveState()">×</button>` : ''}
+      ${c.source === 'manual' ? `<button class="rm" onclick="creditCards.splice(${i},1);renderCreditCards();saveState()">×</button>` : '<span></span>'}
     </div>`).join('');
 }
 
@@ -490,29 +726,24 @@ function addSuggestedCcPayment(windowStart, accountId, amt) {
 }
 
 function renderGoals() {
-  document.getElementById('goals-list').innerHTML = goals.map((g,i) => `
-    <div class="row" style="align-items:flex-start;border-bottom:1px solid #eee;padding-bottom:10px;margin-bottom:10px;">
-      <div style="flex:1;display:grid;gap:8px;">
-        <input type="text" value="${esc(g.name)}" placeholder="Goal name" onchange="goals[${i}].name=this.value">
-        <div class="row">
-          <label>Target $</label><input type="number" value="${g.target_amount}" onchange="goals[${i}].target_amount=+this.value">
-          <label>Saved $</label><input type="number" value="${g.saved_so_far}" onchange="goals[${i}].saved_so_far=+this.value">
-        </div>
-        <div class="row">
-          <label>By</label><input type="date" value="${g.target_date}" onchange="goals[${i}].target_date=this.value">
-          <label>Rhythm</label>
-          <select onchange="goals[${i}].rhythm=this.value">
-            <option value="payday" ${g.rhythm==='payday'?'selected':''}>Each payday</option>
-            <option value="monthly_day" ${g.rhythm==='monthly_day'?'selected':''}>Monthly day</option>
-          </select>
-        </div>
-        <div class="row">
-          <label>Planned $/transfer</label>
-          <input type="number" step="0.01" value="${g.planned_contribution ?? ''}" placeholder="auto" onchange="goals[${i}].planned_contribution=this.value?+this.value:null">
-        </div>
-      </div>
-      <button class="rm" onclick="goals.splice(${i},1);renderGoals();saveState()">×</button>
-    </div>`).join('') || '<p class="hint">No goals yet.</p>';
+  const el = document.getElementById('goals-list');
+  if (!goals.length) {
+    el.innerHTML = '<p class="hint">No goals yet.</p>';
+    return;
+  }
+  el.innerHTML = goals.map((g,i) => `
+    <section class="note" style="margin-bottom:10px;padding:12px;background:var(--raise);">
+      <input type="text" value="${esc(g.name)}" placeholder="Goal name" style="width:100%;margin-bottom:8px;font-weight:700;" onchange="goals[${i}].name=this.value;saveState()">
+      <div class="hint">target <input type="number" value="${g.target_amount}" style="width:80px;display:inline;" onchange="goals[${i}].target_amount=+this.value;saveState()">
+        · saved <input type="number" value="${g.saved_so_far}" style="width:80px;display:inline;" onchange="goals[${i}].saved_so_far=+this.value;saveState()"></div>
+      <div class="hint" style="margin-top:6px;">by <input type="date" value="${g.target_date}" onchange="goals[${i}].target_date=this.value;saveState()">
+        · <select onchange="goals[${i}].rhythm=this.value;saveState()">
+          <option value="payday" ${g.rhythm==='payday'?'selected':''}>payday</option>
+          <option value="monthly_day" ${g.rhythm==='monthly_day'?'selected':''}>monthly</option>
+        </select></div>
+      <div class="hint" style="margin-top:6px;">$/transfer <input type="number" step="0.01" value="${g.planned_contribution ?? ''}" placeholder="auto" style="width:80px;display:inline;" onchange="goals[${i}].planned_contribution=this.value?+this.value:null;saveState()">
+        <button class="rm" style="float:right;margin-top:-4px;" onclick="goals.splice(${i},1);renderGoals();saveState()">×</button></div>
+    </section>`).join('');
 }
 
 function addGoal() {
@@ -556,6 +787,7 @@ async function syncBank() {
 }
 
 async function calc() {
+  setDefaultDates();
   pullForm();
   await saveState();
   const body = {
@@ -571,40 +803,62 @@ async function calc() {
   };
   const res = await api('/api/plan', { method: 'POST', body: JSON.stringify(body) });
   const s = res.summary;
-  document.getElementById('mg').innerHTML = `
-    <div class="metric"><div class="metric-label">Balance on target date</div><div class="metric-value ${s.end_balance > s.buffer ? 'good' : 'bad'}">${f(s.end_balance)}</div></div>
-    <div class="metric"><div class="metric-label">Lowest balance</div><div class="metric-value ${s.min_balance > s.buffer ? 'good' : 'warn'}">${f(s.min_balance)}</div></div>
-    <div class="metric"><div class="metric-label">Buffer</div><div class="metric-value">${f(s.buffer)}</div></div>
-    <div class="metric"><div class="metric-label">CC planned</div><div class="metric-value">${f(s.total_cc)}</div></div>`;
-  document.getElementById('goal-results').innerHTML = (res.goals||[]).map(g => `
-    <div class="wb">
+  const zone = document.getElementById('results-zone');
+  const metricsHtml = `
+    <div class="feed-divider">Plan</div>
+    <div class="metric-note">
+      <div class="metric-label">Balance on target</div>
+      <div class="metric-value ${s.end_balance > s.buffer ? 'good' : 'bad'}">${f(s.end_balance)}</div>
+    </div>
+    <div class="metric-note">
+      <div class="metric-label">Lowest balance</div>
+      <div class="metric-value ${s.min_balance > s.buffer ? 'good' : 'warn'}">${f(s.min_balance)}</div>
+    </div>
+    <div class="metric-note">
+      <div class="metric-label">Buffer</div>
+      <div class="metric-value">${f(s.buffer)}</div>
+    </div>
+    <div class="metric-note">
+      <div class="metric-label">CC planned</div>
+      <div class="metric-value">${f(s.total_cc)}</div>
+    </div>`;
+
+  const goalsHtml = (res.goals||[]).map(g => `
+    <div class="win-note">
       <strong>${esc(g.name)}</strong>
       <div class="hint">Required ${f(g.required)} / Affordable ${f(g.affordable)} · Suggested ${f(g.suggested)}${g.gap > 0 ? ` · Gap ${f(g.gap)}` : ''}</div>
-    </div>`).join('') || '<p class="hint">Add a savings goal to see guidance.</p>';
-  document.getElementById('wins').innerHTML = res.windows.map(w => `
-    <div class="wb">
-      <div style="display:flex;justify-content:space-between;">
-        <span>${w.label}</span>
+    </div>`).join('');
+
+  const winsHtml = res.windows.map(w => `
+    <div class="win-note span-2">
+      <div class="win-head">
+        <span>${esc(w.label)}</span>
         <span class="good">${f(w.safe_to_spend)} safe</span>
       </div>
       <div class="hint">Opening ${f(w.opening)} · bills ${f(w.bills)} · CC ${f(w.cc)} · savings ${f(w.savings)} · lookahead min ${f(w.lookahead_min)}</div>
-      ${w.note ? `<div class="hint" style="margin-top:6px;">${w.note.text}</div>` : ''}
+      ${w.note ? `<div class="hint" style="margin-top:6px;">${esc(w.note.text)}</div>` : ''}
       ${(w.card_suggestions||[]).length ? `
-        <div class="hint" style="margin-top:8px;"><strong>Suggested card payments</strong> (${f(w.discretionary_for_cards)} headroom after planned CC)</div>
-        ${w.card_suggestions.map(s => `
-          <div class="row" style="margin-top:4px;font-size:13px;">
-            <span>${esc(s.name)} ${s.mask ? '···'+esc(s.mask) : ''} — owe ${f(s.balance)}, suggest ${f(s.suggested_amount)}</span>
-            <button class="btn btn-sm" onclick="addSuggestedCcPayment('${w.window_start}','${s.account_id}',${s.suggested_amount})">Add to planned</button>
+        <div class="hint" style="margin-top:8px;"><strong>Suggested card payments</strong> (${f(w.discretionary_for_cards)} headroom)</div>
+        ${w.card_suggestions.map(sg => `
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;font-size:12px;align-items:center;">
+            <span>${esc(sg.name)} ${sg.mask ? '···'+esc(sg.mask) : ''} — owe ${f(sg.balance)}, suggest ${f(sg.suggested_amount)}</span>
+            <button class="btn btn-sm" onclick="addSuggestedCcPayment('${w.window_start}','${sg.account_id}',${sg.suggested_amount})">Add</button>
           </div>`).join('')}` : ''}
     </div>`).join('');
-  document.getElementById('tl').innerHTML = res.timeline.map(r => `
-    <div class="tl-row">
-      <div>${ds(r.date)}</div><div>${esc(r.desc)}</div>
-      <div style="text-align:right" class="${r.amt>=0?'good':'bad'}">${fs(r.amt)}</div>
-      <div style="text-align:right">${f(r.bal_after)}</div>
-    </div>`).join('');
-  document.getElementById('results').style.display = 'block';
-  document.getElementById('results').scrollIntoView({ behavior: 'smooth' });
+
+  const tlHtml = `
+    <div class="feed-divider" id="timeline-feed">Timeline</div>
+    ${res.timeline.map(r => `
+      <div class="tl-note">
+        <div class="tl-date">${ds(r.date)}</div>
+        <div>${esc(r.desc)}</div>
+        <div class="tl-amt ${r.amt>=0?'good':'bad'}" style="text-align:right">${fs(r.amt)}</div>
+        <div class="tl-bal" style="text-align:right;color:var(--dim)">${f(r.bal_after)}</div>
+      </div>`).join('')}`;
+
+  zone.innerHTML = metricsHtml + (goalsHtml || '<div class="hint span-2">Add a savings goal to see guidance.</div>') + winsHtml + tlHtml;
+  zone.classList.add('open');
+  zone.scrollIntoView({ behavior: 'smooth' });
 }
 
 if (!manualBills.length) {
