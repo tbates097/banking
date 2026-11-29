@@ -349,7 +349,8 @@
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <button class="btn btn-go" id="btn-setup-sync" onclick="syncBankFromSetup()">Sync from bank</button>
-        <button class="btn" id="btn-setup-reconnect" onclick="connectBank({fromSetup:true})" style="display:none;">Add checking account</button>
+        <button class="btn" id="btn-setup-reconnect" onclick="connectBank({fromSetup:true, mode:'update_accounts'})" style="display:none;">Add checking (same bank)</button>
+        <button class="btn" id="btn-setup-new-bank" onclick="connectBank({fromSetup:true, mode:'new_institution'})" style="display:none;">Link different bank</button>
         <button class="btn" onclick="finishBillSetup()">Finish setup →</button>
       </div>
     </div>
@@ -557,12 +558,9 @@ function renderLinkedAccountsPanels() {
   const accounts = linkedAccounts.accounts || [];
   const noDepository = linkedAccounts.has_depository_account === false;
   const reconnectBtn = document.getElementById('btn-setup-reconnect');
-  if (reconnectBtn) {
-    reconnectBtn.style.display = noDepository ? '' : 'none';
-    reconnectBtn.textContent = linkedAccounts.update_mode !== false
-      ? 'Add checking account'
-      : 'Connect bank';
-  }
+  const newBankBtn = document.getElementById('btn-setup-new-bank');
+  if (reconnectBtn) reconnectBtn.style.display = noDepository ? '' : 'none';
+  if (newBankBtn) newBankBtn.style.display = noDepository ? '' : 'none';
   const freshCls = linkedAccounts.stale ? 'acct-stale' : '';
   const freshNote = linkedAccounts.stale
     ? 'Data may be stale — sync to refresh.'
@@ -585,7 +583,7 @@ function renderLinkedAccountsPanels() {
     if (strip) strip.innerHTML = accounts.length ? rowHtml : '<p class="hint">No accounts from Plaid yet — sync after connecting.</p>';
   }
   const noCkBanner = noDepository && accounts.length
-    ? `<h3 class="banner-warn" style="margin:0 0 10px;padding:10px;border-radius:8px;">This bank link has <strong>no checking account</strong> — only credit cards are connected. Bill setup needs checking/depository transactions. Click <strong>Add checking account</strong> to open Plaid and share your checking (you can keep the cards too).</h3>`
+    ? `<h3 class="banner-warn" style="margin:0 0 10px;padding:10px;border-radius:8px;">No <strong>checking</strong> on this link — only cards are shared. Use <strong>Add checking (same bank)</strong> to open your bank’s account picker (OAuth institutions may require logging in again and selecting checking). If checking is at another bank, use <strong>Link different bank</strong> (replaces this connection).</h3>`
     : '';
   if (setupEl) {
     setupEl.innerHTML = accounts.length
@@ -1111,13 +1109,26 @@ function addGoal() {
 
 async function connectBank(opts = {}) {
   const fromSetup = !!opts.fromSetup;
-  const res = await api('/api/plaid/link-token', { method: 'POST' });
+  const mode = opts.mode || (state.plaid_item_id ? 'update_accounts' : 'new_institution');
+  if (mode === 'new_institution' && !confirm('This replaces your current bank connection. Your bill labels stay saved but you will reconnect from scratch. Continue?')) {
+    return;
+  }
+  const res = await api('/api/plaid/link-token', {
+    method: 'POST',
+    body: JSON.stringify({ mode }),
+  });
   linkedAccounts = linkedAccounts || {};
   linkedAccounts.update_mode = res.update_mode;
   const handler = Plaid.create({
     token: res.link_token,
-    onSuccess: async (public_token) => {
-      if (res.update_mode) return;
+    onSuccess: async (public_token, metadata) => {
+      if (res.update_mode) {
+        if (fromSetup) await syncBankFromSetup();
+        else await syncBank();
+        renderLinkedAccountsPanels();
+        updateSetupOverlay();
+        return;
+      }
       const ex = await api('/api/plaid/exchange', { method: 'POST', body: JSON.stringify({ public_token }) });
       if (ex.data) state = ex.data;
       linkedAccounts = ex.linked_accounts || null;

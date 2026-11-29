@@ -3,7 +3,7 @@ from __future__ import annotations
 import secrets
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
@@ -73,6 +73,10 @@ class MerchantPatch(BaseModel):
 
 class BillLabelAccountsBody(BaseModel):
     account_ids: list[str]
+
+
+class LinkTokenBody(BaseModel):
+    mode: Literal["update_accounts", "new_institution"] | None = None
 
 
 @app.get("/")
@@ -177,19 +181,25 @@ def patch_stream(stream_id: str, body: StreamPatch, request: Request):
 
 
 @app.post("/api/plaid/link-token")
-def plaid_link_token(request: Request):
+def plaid_link_token(request: Request, body: LinkTokenBody | None = None):
     _auth(request)
     if not get_settings().plaid_configured:
         raise HTTPException(status_code=400, detail="Plaid not configured")
     data = load_app_data_flexible()
+    mode = (body.mode if body and body.mode else None) or "update_accounts"
     access: str | None = None
-    if data.plaid_access_token_enc:
+    if mode != "new_institution" and data.plaid_access_token_enc:
         plain = decrypt_token(data.plaid_access_token_enc)
         if plain:
             access = plain
+    if mode == "update_accounts" and not access:
+        mode = "new_institution"
     return {
-        "link_token": create_link_token(access_token=access),
-        "update_mode": bool(access),
+        "link_token": create_link_token(
+            access_token=access, link_mode=mode
+        ),
+        "update_mode": mode == "update_accounts",
+        "link_mode": mode,
     }
 
 

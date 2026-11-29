@@ -11,7 +11,12 @@ from plaid.model.country_code import CountryCode
 from plaid.model.item_public_token_exchange_request import (
     ItemPublicTokenExchangeRequest,
 )
+from plaid.model.depository_account_subtype import DepositoryAccountSubtype
+from plaid.model.depository_account_subtypes import DepositoryAccountSubtypes
+from plaid.model.depository_filter import DepositoryFilter
+from plaid.model.link_token_account_filters import LinkTokenAccountFilters
 from plaid.model.link_token_create_request import LinkTokenCreateRequest
+from plaid.model.link_token_create_request_update import LinkTokenCreateRequestUpdate
 from plaid.model.link_token_create_request_user import LinkTokenCreateRequestUser
 from plaid.model.link_token_transactions import LinkTokenTransactions
 from plaid.model.products import Products
@@ -74,8 +79,11 @@ def plaid_client() -> plaid_api.PlaidApi:
 
 
 def create_link_token(
-    user_id: str = "default-user", access_token: str | None = None
+    user_id: str = "default-user",
+    access_token: str | None = None,
+    link_mode: str = "update_accounts",
 ) -> str:
+    """link_mode: update_accounts (same Item, account select) or new_institution (picker)."""
     client = plaid_client()
     req_kwargs: dict[str, Any] = {
         "products": [Products("transactions")],
@@ -85,8 +93,31 @@ def create_link_token(
         "user": LinkTokenCreateRequestUser(client_user_id=user_id),
         "transactions": LinkTokenTransactions(days_requested=730),
     }
-    if access_token:
+    use_update = bool(access_token) and link_mode == "update_accounts"
+    if use_update:
         req_kwargs["access_token"] = access_token
+        req_kwargs["update"] = LinkTokenCreateRequestUpdate(
+            account_selection_enabled=True,
+        )
+        req_kwargs["account_filters"] = LinkTokenAccountFilters(
+            depository=DepositoryFilter(
+                account_subtypes=DepositoryAccountSubtypes(
+                    value=[
+                        DepositoryAccountSubtype("checking"),
+                        DepositoryAccountSubtype("savings"),
+                        DepositoryAccountSubtype("money market"),
+                    ]
+                )
+            )
+        )
+    elif link_mode == "new_institution":
+        req_kwargs["account_filters"] = LinkTokenAccountFilters(
+            depository=DepositoryFilter(
+                account_subtypes=DepositoryAccountSubtypes(
+                    value=[DepositoryAccountSubtype("checking")]
+                )
+            )
+        )
     req = LinkTokenCreateRequest(**req_kwargs)
     resp = client.link_token_create(req)
     return resp["link_token"]
