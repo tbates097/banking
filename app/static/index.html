@@ -335,13 +335,18 @@
     <div class="setup-head">
       <div>
         <div class="wordmark">Build your bill list</div>
-        <p class="hint" id="setup-hint" style="margin:6px 0 0;">No auto-guessing yet — label payees from your checking history, then finish setup.</p>
+        <p class="hint" id="setup-hint" style="margin:6px 0 0;">
+          <strong>Step 1:</strong> Click <em>Sync from bank</em> to load checking transactions (up to ~12 months).
+          <strong>Step 2:</strong> Mark each payee Bill, Income, or Skip.
+          <strong>Step 3:</strong> Finish setup when done. (Toolbar <em>Reset bill setup</em> clears labels and brings you back here.)
+        </p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn" onclick="syncBank()">Refresh from bank</button>
-        <button class="btn btn-go" onclick="finishBillSetup()">Finish setup →</button>
+        <button class="btn btn-go" id="btn-setup-sync" onclick="syncBankFromSetup()">Sync from bank</button>
+        <button class="btn" onclick="finishBillSetup()">Finish setup →</button>
       </div>
     </div>
+    <div id="setup-sync-status" class="hint" style="margin-bottom:6px;"></div>
     <div id="setup-diagnostics" class="hint" style="margin-bottom:10px;"></div>
     <div id="setup-tx-list"></div>
   </article>
@@ -481,6 +486,7 @@ let merchantReview = [];
 let merchantPendingReview = [];
 let transactionReview = [];
 let reviewDiagnostics = null;
+let setupAutoSyncAttempted = false;
 
 async function api(path, opts={}) {
   const r = await fetch(path, { credentials: 'same-origin', headers: {'Content-Type':'application/json', ...opts.headers}, ...opts });
@@ -640,7 +646,30 @@ function updateSetupOverlay() {
   const el = document.getElementById('setup-overlay');
   const show = state.plaid_item_id && state.bill_setup_complete === false;
   el.classList.toggle('open', show);
-  if (show) renderSetupTransactions();
+  if (show) {
+    renderSetupTransactions();
+    if (
+      !setupAutoSyncAttempted
+      && state.plaid_item_id
+      && !(transactionReview && transactionReview.length)
+    ) {
+      setupAutoSyncAttempted = true;
+      syncBankFromSetup();
+    }
+  }
+}
+
+async function syncBankFromSetup() {
+  const st = document.getElementById('setup-sync-status');
+  if (st) st.textContent = 'Syncing from bank…';
+  await syncBank();
+  if (st) {
+    const n = (transactionReview || []).length;
+    const cached = reviewDiagnostics?.checking_transactions_cached;
+    st.textContent = n
+      ? `Loaded ${n} transactions for review.`
+      : `Sync finished but no checking transactions in this window (cached: ${cached ?? 0}). Try Sync again in a minute if Plaid is still backfilling history.`;
+  }
 }
 
 function renderSetupTransactions() {
@@ -650,10 +679,12 @@ function renderSetupTransactions() {
   const rows = transactionReview || [];
   if (reviewDiagnostics) {
     const d = reviewDiagnostics;
-    diag.textContent = `Showing checking transactions ${d.window_start} – ${d.window_end} (${d.lookback_days || 365} day load). ${Object.keys(state.merchant_roles || {}).length} payees labeled.`;
+    const labeled = Object.keys(state.merchant_roles || {}).length;
+    diag.textContent =
+      `${d.transactions_in_review_window ?? rows.length} checking transactions (${d.window_start} – ${d.window_end}, ${d.lookback_days || 365}-day window). ${labeled} payees labeled. ${d.checking_transactions_cached ?? 0} total cached on this account.`;
   }
   if (!rows.length) {
-    el.innerHTML = '<p class="hint">Run Sync to load transaction history (up to ~12 months).</p>';
+    el.innerHTML = `<p class="hint">Click <strong>Sync from bank</strong> above. You should see every checking debit and credit in the date range here. Label recurring payees as <strong>Bill</strong> or <strong>Income</strong>; use <strong>Skip</strong> for coffee, transfers, and one-offs.</p>`;
     return;
   }
   el.innerHTML = rows.map((t, i) => `
@@ -685,15 +716,17 @@ async function finishBillSetup() {
 }
 
 async function resetBillSetup() {
-  if (!confirm('Clear all bill/income labels and rebuild from transactions?')) return;
+  if (!confirm('Clear all bill/income labels and reopen setup? Your bank link stays connected.')) return;
+  setupAutoSyncAttempted = false;
   const res = await api('/api/onboarding/reset', { method: 'POST' });
   state = res.data;
   streamsMap = state.streams || {};
   transactionReview = res.transaction_review || [];
-  updateSetupOverlay();
+  reviewDiagnostics = null;
   document.getElementById('btn-reset-setup').style.display = 'none';
+  updateSetupOverlay();
   await saveState();
-  if (state.plaid_item_id) await syncBank();
+  await syncBankFromSetup();
 }
 
 function renderReviewDiagnostics() {
@@ -1016,6 +1049,8 @@ async function syncBank() {
     await saveState();
   } catch (e) {
     document.getElementById('sync-status').textContent = e.message;
+    const st = document.getElementById('setup-sync-status');
+    if (st) st.textContent = 'Sync failed: ' + e.message;
   }
 }
 

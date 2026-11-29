@@ -14,6 +14,24 @@ def test_review_window_includes_previous_month():
     assert end == today
 
 
+def test_checking_transactions_keeps_missing_account_id():
+    data = AppData(
+        checking_account_id="chk1",
+        transaction_cache=[
+            TransactionSnapshot(
+                transaction_id="t1",
+                date="2025-06-01",
+                amount=10.0,
+                name="Test",
+                account_id=None,
+            )
+        ],
+    )
+    from app.transaction_discovery import checking_transactions
+
+    assert len(checking_transactions(data)) == 1
+
+
 def test_transaction_review_lists_checking_in_window():
     today = date.today()
     if today.month == 1:

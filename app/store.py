@@ -79,7 +79,13 @@ def load_app_data() -> AppData:
     if isinstance(raw, memoryview):
         raw = raw.tobytes()
     data = json.loads(raw.decode("utf-8"))
-    return AppData.model_validate(data)
+    return normalize_app_data(AppData.model_validate(data))
+
+
+def normalize_app_data(data: AppData) -> AppData:
+    if data.transactions_lookback_days < 365:
+        data.transactions_lookback_days = 365
+    return data
 
 
 def save_app_data(data: AppData) -> None:
@@ -111,7 +117,7 @@ def load_app_data_flexible() -> AppData:
         return load_app_data()
     if _memory is None:
         _memory = AppData()
-    return _memory.model_copy(deep=True)
+    return normalize_app_data(_memory.model_copy(deep=True))
 
 
 def save_app_data_flexible(data: AppData) -> None:

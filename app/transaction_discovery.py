@@ -26,7 +26,11 @@ def checking_transactions(data: AppData) -> list[TransactionSnapshot]:
     cid = data.checking_account_id
     if not cid:
         return list(data.transaction_cache)
-    return [t for t in data.transaction_cache if t.account_id == cid]
+    return [
+        t
+        for t in data.transaction_cache
+        if t.account_id == cid or not t.account_id
+    ]
 
 
 def review_window_dates(today: date | None = None) -> tuple[date, date]:
@@ -168,6 +172,8 @@ def sync_transactions(
                 cid = data.checking_account_id
                 if cid and tx.account_id and tx.account_id != cid:
                     continue
+                if cid and not tx.account_id:
+                    tx = tx.model_copy(update={"account_id": cid})
                 by_id[tx.transaction_id] = tx
         for raw in resp_d.get("removed", []):
             d = _txn_dict(raw)
@@ -188,7 +194,9 @@ def sync_transactions(
     )
     cid = data.checking_account_id
     if cid:
-        pruned = [t for t in pruned if t.account_id == cid]
+        pruned = [
+            t for t in pruned if t.account_id == cid or not t.account_id
+        ]
     data.transaction_cache = pruned
     if not had_cursor and data.transaction_cache:
         warnings.append(
