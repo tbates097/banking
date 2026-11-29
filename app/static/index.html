@@ -587,7 +587,7 @@ function renderLinkedAccountsPanels() {
     : '';
   if (setupEl) {
     setupEl.innerHTML = accounts.length
-      ? `<div class="note-caption">Connected accounts</div>${head}${noCkBanner}<p class="hint" style="margin:0 0 8px;">Plaid labels each account as checking/depository or credit card. Check <strong>Use for bill list</strong> only on checking — never on card purchases.</p>${rowHtml}`
+      ? `<div class="note-caption">Connected accounts</div>${head}${noCkBanner}<p class="hint" style="margin:0 0 8px;">One Plaid connection can include <strong>multiple accounts at the same bank</strong> (checking + credit cards). This app stores one bank link; checking at SoFi and cards at another bank cannot both auto-sync unless you use <strong>+ Card</strong> for the other bank's cards. Check <strong>Use for bill list</strong> only on checking.</p>${rowHtml}`
       : '<p class="hint">After sync, connected accounts will appear here with type and freshness.</p>';
   }
 }

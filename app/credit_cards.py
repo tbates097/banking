@@ -63,6 +63,17 @@ def merge_credit_cards_from_plaid(
 
     manual = [c for c in data.credit_cards if c.source == "manual"]
     by_id = {c.account_id: c for c in data.credit_cards if c.source == "plaid"}
+    new_ids = {c.account_id for c in plaid_new}
+    demoted: list[CreditCardAccount] = []
+    for card in data.credit_cards:
+        if card.source == "plaid" and card.account_id not in new_ids:
+            retained = card.model_copy(deep=True)
+            retained.source = "manual"
+            demoted.append(retained)
+            warnings.append(
+                f"Card {card.name} is no longer on the active bank link — kept "
+                "as a manual card (balances won't auto-sync until re-linked)."
+            )
     merged_plaid: list[CreditCardAccount] = []
     for card in plaid_new:
         prev = by_id.get(card.account_id)
@@ -71,6 +82,11 @@ def merge_credit_cards_from_plaid(
         merged_plaid.append(card)
 
     merged_plaid.sort(key=lambda c: c.pay_priority)
+    seen = {c.account_id for c in manual}
+    for c in demoted:
+        if c.account_id not in seen:
+            manual.append(c)
+            seen.add(c.account_id)
     data.credit_cards = manual + merged_plaid
     return len(merged_plaid), warnings
 

@@ -11,10 +11,6 @@ from plaid.model.country_code import CountryCode
 from plaid.model.item_public_token_exchange_request import (
     ItemPublicTokenExchangeRequest,
 )
-from plaid.model.depository_account_subtype import DepositoryAccountSubtype
-from plaid.model.depository_account_subtypes import DepositoryAccountSubtypes
-from plaid.model.depository_filter import DepositoryFilter
-from plaid.model.link_token_account_filters import LinkTokenAccountFilters
 from plaid.model.link_token_create_request import LinkTokenCreateRequest
 from plaid.model.link_token_create_request_update import LinkTokenCreateRequestUpdate
 from plaid.model.link_token_create_request_user import LinkTokenCreateRequestUser
@@ -99,25 +95,8 @@ def create_link_token(
         req_kwargs["update"] = LinkTokenCreateRequestUpdate(
             account_selection_enabled=True,
         )
-        req_kwargs["account_filters"] = LinkTokenAccountFilters(
-            depository=DepositoryFilter(
-                account_subtypes=DepositoryAccountSubtypes(
-                    value=[
-                        DepositoryAccountSubtype("checking"),
-                        DepositoryAccountSubtype("savings"),
-                        DepositoryAccountSubtype("money market"),
-                    ]
-                )
-            )
-        )
-    elif link_mode == "new_institution":
-        req_kwargs["account_filters"] = LinkTokenAccountFilters(
-            depository=DepositoryFilter(
-                account_subtypes=DepositoryAccountSubtypes(
-                    value=[DepositoryAccountSubtype("checking")]
-                )
-            )
-        )
+        # No account_filters here — filters hide credit accounts and can cause
+        # update mode to drop previously linked cards when adding checking.
     req = LinkTokenCreateRequest(**req_kwargs)
     resp = client.link_token_create(req)
     return resp["link_token"]

@@ -32,6 +32,27 @@ def test_merge_preserves_manual_when_no_plaid_cards():
     assert warnings
 
 
+def test_merge_demotes_disconnected_plaid_cards_to_manual():
+    data = AppData(
+        credit_cards=[
+            CreditCardAccount(
+                account_id="old-cc",
+                name="Venture",
+                balance=800,
+                source="plaid",
+            )
+        ]
+    )
+    count, warnings = merge_credit_cards_from_plaid(
+        data, [{"type": "depository", "subtype": "checking", "account_id": "c1"}]
+    )
+    assert count == 0
+    assert len(data.credit_cards) == 1
+    assert data.credit_cards[0].source == "manual"
+    assert data.credit_cards[0].name == "Venture"
+    assert warnings
+
+
 def test_merge_updates_plaid_cards():
     data = AppData()
     accts = [
