@@ -85,22 +85,23 @@ def load_app_data() -> AppData:
 def normalize_app_data(data: AppData) -> AppData:
     if data.transactions_lookback_days < 365:
         data.transactions_lookback_days = 365
-    if data.transaction_import_account_ids:
-        from app.account_reconcile import is_account_credit
+    from app.account_reconcile import heal_plaid_account_types, is_linked_credit_card
 
+    heal_plaid_account_types(data)
+    if data.transaction_import_account_ids:
         data.transaction_import_account_ids = [
             i
             for i in data.transaction_import_account_ids
-            if i and not is_account_credit(data, i)
+            if i and not is_linked_credit_card(data, i)
         ]
     if data.transaction_cache:
         from app.account_reconcile import (
-            is_account_credit,
+            is_linked_credit_card,
             reconcile_accounts_from_transactions,
         )
 
         needs_reconcile = False
-        if data.checking_account_id and is_account_credit(
+        if data.checking_account_id and is_linked_credit_card(
             data, data.checking_account_id
         ):
             needs_reconcile = True

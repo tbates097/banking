@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import statistics
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any, Literal
@@ -10,7 +11,10 @@ from plaid.api import plaid_api
 from plaid.model.transactions_sync_request import TransactionsSyncRequest
 from plaid.model.transactions_sync_request_options import TransactionsSyncRequestOptions
 
-from app.account_reconcile import is_account_credit
+from app.account_reconcile import (
+    depository_review_account_ids,
+    is_linked_credit_card,
+)
 from app.models import AppData, Cadence, StreamRecord, StreamRole, TransactionSnapshot
 from app.stream_review import (
     account_display_label,
@@ -39,21 +43,29 @@ def bill_review_transactions(data: AppData) -> list[TransactionSnapshot]:
     ch = checking_transactions(data)
     if ch:
         return ch
-    cc = credit_card_account_ids(data)
-    non_cc = [
-        t
-        for t in data.transaction_cache
-        if not t.account_id or t.account_id not in cc
-    ]
-    if non_cc and not data.bill_setup_complete:
-        return non_cc
+    if not data.bill_setup_complete:
+        dep_ids = depository_review_account_ids(data)
+        if dep_ids:
+            return [
+                t
+                for t in data.transaction_cache
+                if not t.account_id or t.account_id in dep_ids
+            ]
+        cc = credit_card_account_ids(data)
+        non_cc = [
+            t
+            for t in data.transaction_cache
+            if not t.account_id or t.account_id not in cc
+        ]
+        if non_cc:
+            return non_cc
     return ch
 
 
 def checking_transactions(data: AppData) -> list[TransactionSnapshot]:
     cc = credit_card_account_ids(data)
     ids = _import_account_ids(data)
-    allowed = {i for i in ids if not is_account_credit(data, i) and i not in cc}
+    allowed = {i for i in ids if not is_linked_credit_card(data, i) and i not in cc}
     rows = (
         data.transaction_cache
         if not allowed
@@ -67,7 +79,7 @@ def checking_transactions(data: AppData) -> list[TransactionSnapshot]:
         t
         for t in rows
         if not t.account_id
-        or (t.account_id not in cc and not is_account_credit(data, t.account_id))
+        or (t.account_id not in cc and not is_linked_credit_card(data, t.account_id))
     ]
 
 
@@ -181,6 +193,13 @@ def review_diagnostics(data: AppData) -> dict[str, Any]:
         "raw_cache_size": len(data.transaction_cache),
         "accounts_in_cache": sorted(
             {t.account_id for t in data.transaction_cache if t.account_id}
+        ),
+        "cached_tx_count_by_account": dict(
+            Counter(t.account_id for t in data.transaction_cache if t.account_id)
+        ),
+        "credit_card_account_ids": sorted(credit_card_account_ids(data)),
+        "depository_review_account_ids": sorted(
+            depository_review_account_ids(data)
         ),
     }
 

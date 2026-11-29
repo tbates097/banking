@@ -11,18 +11,66 @@ def _credit_card_account_ids(data: AppData) -> set[str]:
     return {c.account_id for c in data.credit_cards if c.account_id}
 
 
-def is_account_credit(data: AppData, account_id: str | None) -> bool:
+def is_linked_credit_card(data: AppData, account_id: str | None) -> bool:
+    """Credit card accounts from Plaid/manual list — used to exclude tx review rows."""
     if not account_id:
         return False
-    if account_id in _credit_card_account_ids(data):
-        return True
-    return data.plaid_account_types.get(account_id) == "credit"
+    return account_id in _credit_card_account_ids(data)
+
+
+def is_account_credit(data: AppData, account_id: str | None) -> bool:
+    """Reconcile/import only: linked card, or Plaid-typed credit when also linked."""
+    return is_linked_credit_card(data, account_id)
+
+
+def heal_plaid_account_types(data: AppData) -> None:
+    """Drop stale 'credit' types on accounts that are not linked credit cards."""
+    cc = _credit_card_account_ids(data)
+    cached = {t.account_id for t in data.transaction_cache if t.account_id}
+    for aid in cached:
+        if aid not in cc and data.plaid_account_types.get(aid) == "credit":
+            data.plaid_account_types[aid] = "depository"
+
+
+def depository_review_account_ids(data: AppData) -> set[str]:
+    cc = _credit_card_account_ids(data)
+    cached = {t.account_id for t in data.transaction_cache if t.account_id}
+    ids = {
+        aid
+        for aid in cached
+        if aid not in cc and data.plaid_account_types.get(aid) != "credit"
+    }
+    if ids:
+        return ids
+    if not cached:
+        return set()
+
+    inflow_counts: Counter[str] = Counter()
+    inflow_sums: Counter[str] = Counter()
+    for t in data.transaction_cache:
+        if t.account_id and t.amount < 0:
+            inflow_counts[t.account_id] += 1
+            inflow_sums[t.account_id] += abs(t.amount)
+    if inflow_counts:
+        best = max(
+            inflow_counts.keys(),
+            key=lambda a: (inflow_counts[a], inflow_sums[a]),
+        )
+        return {best}
+
+    totals = Counter(
+        t.account_id for t in data.transaction_cache if t.account_id
+    )
+    for aid, _ in totals.most_common():
+        if aid not in cc:
+            return {aid}
+    return set()
 
 
 def is_account_depository(
     data: AppData, account_id: str, by_id: dict[str, dict[str, Any]]
 ) -> bool:
-    if is_account_credit(data, account_id):
+    if is_linked_credit_card(data, account_id):
         return False
     acct = by_id.get(account_id)
     if acct:
@@ -105,7 +153,7 @@ def reconcile_accounts_from_transactions(
     counts = Counter(
         t.account_id
         for t in data.transaction_cache
-        if t.account_id and not is_account_credit(data, t.account_id)
+        if t.account_id and not is_linked_credit_card(data, t.account_id)
     )
 
     depository_in_cache = [
