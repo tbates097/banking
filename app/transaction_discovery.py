@@ -29,7 +29,7 @@ def sync_transactions(
     client: plaid_api.PlaidApi, access: str, data: AppData
 ) -> tuple[AppData, list[str]]:
     warnings: list[str] = []
-    cursor = data.plaid_transactions_cursor
+    cursor: str | None = data.plaid_transactions_cursor or None
     options = None
     if not cursor and data.transactions_lookback_days > 90:
         options = TransactionsSyncRequestOptions(
@@ -40,11 +40,12 @@ def sync_transactions(
     had_cursor = bool(cursor)
 
     for _ in range(500):
-        req = TransactionsSyncRequest(
-            access_token=access,
-            cursor=cursor,
-            options=options,
-        )
+        req_kwargs: dict[str, Any] = {"access_token": access}
+        if cursor:
+            req_kwargs["cursor"] = cursor
+        if options is not None:
+            req_kwargs["options"] = options
+        req = TransactionsSyncRequest(**req_kwargs)
         options = None
         try:
             resp = client.transactions_sync(req)
@@ -67,11 +68,14 @@ def sync_transactions(
             if tid and tid in by_id:
                 del by_id[tid]
 
-        cursor = resp_d.get("next_cursor")
+        next_cur = resp_d.get("next_cursor")
+        if next_cur:
+            cursor = str(next_cur)
         if not resp_d.get("has_more"):
             break
 
-    data.plaid_transactions_cursor = cursor
+    if cursor:
+        data.plaid_transactions_cursor = cursor
     data.transaction_cache = _prune_cache(
         list(by_id.values()), data.transactions_lookback_days
     )
