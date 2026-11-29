@@ -156,6 +156,10 @@ def sync_from_plaid(data: AppData) -> SyncResult:
         acct_resp = client.accounts_get(AccountsGetRequest(access_token=access))
         balance_accounts = _account_dicts(acct_resp)
 
+    from app.account_reconcile import refresh_plaid_account_types
+
+    refresh_plaid_account_types(data, balance_accounts)
+
     checking, import_ids = _pick_checking_account(balance_accounts)
     data.transaction_import_account_ids = import_ids
     if checking:

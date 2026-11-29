@@ -85,14 +85,32 @@ def load_app_data() -> AppData:
 def normalize_app_data(data: AppData) -> AppData:
     if data.transactions_lookback_days < 365:
         data.transactions_lookback_days = 365
-    if data.transaction_cache:
-        from app.account_reconcile import reconcile_accounts_from_transactions
+    if data.transaction_import_account_ids:
+        from app.account_reconcile import is_account_credit
 
+        data.transaction_import_account_ids = [
+            i
+            for i in data.transaction_import_account_ids
+            if i and not is_account_credit(data, i)
+        ]
+    if data.transaction_cache:
+        from app.account_reconcile import (
+            is_account_credit,
+            reconcile_accounts_from_transactions,
+        )
+
+        needs_reconcile = False
+        if data.checking_account_id and is_account_credit(
+            data, data.checking_account_id
+        ):
+            needs_reconcile = True
         ids = set(data.transaction_import_account_ids or [])
         if data.checking_account_id:
             ids.add(data.checking_account_id)
         cached = {t.account_id for t in data.transaction_cache if t.account_id}
-        if ids and not cached.intersection(ids):
+        if ids and cached and not cached.intersection(ids):
+            needs_reconcile = True
+        if needs_reconcile:
             data, _ = reconcile_accounts_from_transactions(data, [])
     return data
 

@@ -91,4 +91,43 @@ def test_bill_review_fallback_all_cache_during_setup():
         ],
     )
     rows = bill_review_transactions(data)
-    assert len(rows) == 1
+    assert len(rows) == 0
+
+
+def test_reconcile_never_picks_credit_card():
+    cc = "card-id"
+    chk = "checking-id"
+    data = AppData(
+        checking_account_id=cc,
+        transaction_cache=[
+            TransactionSnapshot(
+                transaction_id="1",
+                date="2025-10-01",
+                amount=10,
+                name="Store",
+                account_id=cc,
+            ),
+            TransactionSnapshot(
+                transaction_id="2",
+                date="2025-10-02",
+                amount=20,
+                name="Pay",
+                account_id=chk,
+            ),
+        ],
+        credit_cards=[CreditCardAccount(account_id=cc, name="Visa", source="plaid")],
+    )
+    accounts = [
+        {"account_id": cc, "type": "credit", "subtype": "credit card", "name": "Visa"},
+        {
+            "account_id": chk,
+            "type": "depository",
+            "subtype": "checking",
+            "name": "Everyday Checking",
+            "mask": "9999",
+        },
+    ]
+    data, warnings = reconcile_accounts_from_transactions(data, accounts)
+    assert data.checking_account_id == chk
+    assert data.checking_account_name == "Everyday Checking"
+    assert cc not in data.transaction_import_account_ids

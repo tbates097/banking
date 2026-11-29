@@ -10,6 +10,7 @@ from plaid.api import plaid_api
 from plaid.model.transactions_sync_request import TransactionsSyncRequest
 from plaid.model.transactions_sync_request_options import TransactionsSyncRequestOptions
 
+from app.account_reconcile import is_account_credit
 from app.models import AppData, Cadence, StreamRecord, StreamRole, TransactionSnapshot
 from app.stream_review import (
     account_display_label,
@@ -46,19 +47,27 @@ def bill_review_transactions(data: AppData) -> list[TransactionSnapshot]:
     ]
     if non_cc and not data.bill_setup_complete:
         return non_cc
-    if data.transaction_cache and not data.bill_setup_complete:
-        return list(data.transaction_cache)
     return ch
 
 
 def checking_transactions(data: AppData) -> list[TransactionSnapshot]:
+    cc = credit_card_account_ids(data)
     ids = _import_account_ids(data)
-    if not ids:
-        return list(data.transaction_cache)
+    allowed = {i for i in ids if not is_account_credit(data, i) and i not in cc}
+    rows = (
+        data.transaction_cache
+        if not allowed
+        else [
+            t
+            for t in data.transaction_cache
+            if not t.account_id or t.account_id in allowed
+        ]
+    )
     return [
         t
-        for t in data.transaction_cache
-        if not t.account_id or t.account_id in ids
+        for t in rows
+        if not t.account_id
+        or (t.account_id not in cc and not is_account_credit(data, t.account_id))
     ]
 
 
