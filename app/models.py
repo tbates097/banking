@@ -45,6 +45,16 @@ class StreamRecord(BaseModel):
     suggested_role: StreamRole | None = None
 
 
+class TransactionSnapshot(BaseModel):
+    transaction_id: str
+    date: str
+    amount: float
+    merchant_name: str | None = None
+    name: str = ""
+    account_id: str | None = None
+    pending: bool = False
+
+
 class ManualBill(BaseModel):
     id: str
     day: int = 1
@@ -75,6 +85,7 @@ class IncomeConfig(BaseModel):
     rental_amount: float = 0.0
     rental_day: int = 5
     extra_income: list[dict[str, Any]] = Field(default_factory=list)
+    income_locked: bool = False
 
 
 class SavingsGoal(BaseModel):
@@ -103,6 +114,10 @@ class AppData(BaseModel):
     plaid_item_id: str | None = None
     checking_account_id: str | None = None
     project_through: str | None = None
+    plaid_transactions_cursor: str | None = None
+    transactions_lookback_days: int = 180
+    merchant_roles: dict[str, StreamRole] = Field(default_factory=dict)
+    transaction_cache: list[TransactionSnapshot] = Field(default_factory=list)
 
 
 class PlanInput(BaseModel):

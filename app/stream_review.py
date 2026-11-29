@@ -222,6 +222,9 @@ def apply_stream_patch(
         rec.needs_review = False
         rec.updated_from_bank = False
         rec.override.acknowledged_update = True
+        norm = normalize_merchant(rec.merchant_name or rec.description)
+        if norm and role in ("bill", "income", "not_recurring"):
+            data.merchant_roles[norm] = role
     if "acknowledge_update" in body and body["acknowledge_update"]:
         rec.updated_from_bank = False
         rec.needs_review = False

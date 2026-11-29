@@ -6,6 +6,7 @@ from typing import Any, Literal
 
 from app.credit_cards import allocate_card_suggestions
 from app.models import (
+    AppData,
     CcPayment,
     IncomeConfig,
     ManualBill,
@@ -54,6 +55,75 @@ def confirmed_streams(streams: list[StreamRecord]) -> list[StreamRecord]:
         elif s.role == "income" and s.is_active:
             out.append(s)
     return out
+
+
+def stream_effective_role(s: StreamRecord) -> str | None:
+    if s.role in ("bill", "income"):
+        return s.role
+    if s.suggested_role in ("bill", "income"):
+        return s.suggested_role
+    return None
+
+
+def planning_streams(
+    streams: list[StreamRecord], *, include_suggested: bool = True
+) -> list[StreamRecord]:
+    out: list[StreamRecord] = []
+    for s in streams:
+        if not s.is_active:
+            continue
+        if s.role in ("not_recurring", "ignored"):
+            continue
+        if s.review_status == "confirmed" and s.role in ("bill", "income"):
+            out.append(s)
+            continue
+        if not include_suggested:
+            continue
+        if s.review_status not in ("pending", "auto_suggested"):
+            continue
+        eff = stream_effective_role(s)
+        if eff in ("bill", "income"):
+            out.append(s)
+    return out
+
+
+def count_suggested_in_plan(streams: list[StreamRecord]) -> int:
+    n = 0
+    for s in streams:
+        if s.review_status == "confirmed":
+            continue
+        if stream_effective_role(s) in ("bill", "income"):
+            n += 1
+    return n
+
+
+def project_through_after_next_payday(
+    income: IncomeConfig, today: date | None = None
+) -> date:
+    today = today or date.today()
+    if not income.paycheck_next:
+        return add_days(today, 15)
+    pc = parse_date(income.paycheck_next)
+    while pc < today:
+        pc = add_days(pc, 14)
+    return add_days(pc, 1)
+
+
+def plan_input_from_app(data: AppData) -> PlanInput:
+    horizon = data.project_through
+    if not horizon:
+        horizon = project_through_after_next_payday(data.income).isoformat()
+    return PlanInput(
+        balance=data.balance,
+        buffer=data.buffer,
+        income=data.income,
+        manual_bills=data.manual_bills,
+        cc_payments=data.cc_payments,
+        credit_cards=data.credit_cards,
+        streams=list(data.streams.values()),
+        goals=data.goals,
+        project_through=horizon,
+    )
 
 
 def stream_amount(s: StreamRecord) -> float:
@@ -185,7 +255,16 @@ def build_events(
                 bd = date(bd.year, bd.month + 1, min(b.day, 28))
 
     for s in streams:
-        if s.review_status != "confirmed":
+        eff = (
+            s.role
+            if s.role in ("bill", "income")
+            else (
+                s.suggested_role
+                if s.suggested_role in ("bill", "income")
+                else None
+            )
+        )
+        if eff not in ("bill", "income"):
             continue
         amt = stream_amount(s)
         if not amt:
@@ -197,10 +276,10 @@ def build_events(
         if not anchor:
             continue
         label = s.merchant_name or s.description or "Recurring"
-        if s.role == "bill":
+        if eff == "bill":
             for d in iter_cadence(from_date, through_date, cadence, anchor):
                 events.append(Event(d, label, -amt, "bill"))
-        elif s.role == "income":
+        elif eff == "income":
             for d in iter_cadence(from_date, through_date, cadence, anchor):
                 events.append(
                     Event(d, label, amt, "income_stream")
@@ -323,7 +402,7 @@ def affordable_contribution(
         return 0.0
     target = parse_date(goal.target_date)
     far = add_days(max(target, parse_date(inp.project_through)), 42)
-    streams = confirmed_streams(inp.streams)
+    streams = planning_streams(inp.streams)
 
     other_savings: list[Event] = []
     for g in inp.goals:
@@ -387,7 +466,8 @@ def compute_plan(inp: PlanInput) -> dict[str, Any]:
     if tgt <= today:
         raise ValueError("project_through must be in the future")
 
-    streams = confirmed_streams(inp.streams)
+    streams = planning_streams(inp.streams)
+    suggested_count = count_suggested_in_plan(inp.streams)
     far_out = add_days(tgt, 42)
     pc_next = (
         parse_date(inp.income.paycheck_next)
@@ -581,13 +661,21 @@ def compute_plan(inp: PlanInput) -> dict[str, Any]:
         )
         win_open = w_end_bal
 
+    summary: dict[str, Any] = {
+        "end_balance": round(end_bal, 2),
+        "min_balance": round(min_bal, 2),
+        "buffer": inp.buffer,
+        "total_cc": round(total_cc, 2),
+    }
+    if suggested_count:
+        summary["suggested_streams_in_plan"] = suggested_count
+        summary["plan_note"] = (
+            f"Plan includes {suggested_count} unconfirmed recurring "
+            "item(s) — review merchants to refine."
+        )
+
     return {
-        "summary": {
-            "end_balance": round(end_bal, 2),
-            "min_balance": round(min_bal, 2),
-            "buffer": inp.buffer,
-            "total_cc": round(total_cc, 2),
-        },
+        "summary": summary,
         "windows": windows,
         "timeline": tl_rows,
         "goals": goal_metrics,

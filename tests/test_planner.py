@@ -14,6 +14,8 @@ from app.planner import (
     build_events,
     compute_plan,
     confirmed_streams,
+    planning_streams,
+    project_through_after_next_payday,
     required_contribution,
 )
 
@@ -185,3 +187,48 @@ def test_confirmed_streams_filter():
         is_active=True,
     )
     assert len(confirmed_streams([a, b])) == 1
+
+
+def test_planning_streams_includes_suggested():
+    suggested = StreamRecord(
+        stream_id="s",
+        direction="outflow",
+        description="Ins",
+        amount=100,
+        frequency="monthly",
+        next_date=date.today() + timedelta(days=5),
+        review_status="auto_suggested",
+        role="unclassified",
+        suggested_role="bill",
+    )
+    assert len(planning_streams([suggested])) == 1
+
+
+def test_project_through_after_next_payday():
+    today = date.today()
+    pc = today + timedelta(days=3)
+    inc = IncomeConfig(
+        paycheck_amount=2000,
+        paycheck_next=pc.isoformat(),
+    )
+    horizon = project_through_after_next_payday(inc, today)
+    assert horizon > pc
+    assert (horizon - pc).days == 1
+
+
+def test_suggested_bill_in_events():
+    today = date.today()
+    through = today + timedelta(days=45)
+    s = StreamRecord(
+        stream_id="x",
+        direction="outflow",
+        description="Insurance",
+        amount=120,
+        frequency="monthly",
+        next_date=today + timedelta(days=5),
+        review_status="auto_suggested",
+        role="unclassified",
+        suggested_role="bill",
+    )
+    ev = build_events(today, through, _base_income(), [], [s], [])
+    assert any("Insurance" in e.desc for e in ev)

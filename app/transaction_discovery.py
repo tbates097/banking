@@ -1,0 +1,353 @@
+from __future__ import annotations
+
+import logging
+import statistics
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import Any, Literal
+
+from plaid.api import plaid_api
+from plaid.model.transactions_sync_request import TransactionsSyncRequest
+from plaid.model.transactions_sync_request_options import TransactionsSyncRequestOptions
+
+from app.models import AppData, Cadence, StreamRecord, StreamRole, TransactionSnapshot
+from app.stream_review import (
+    merge_stream,
+    normalize_merchant,
+    parse_plaid_date,
+    suggest_role,
+)
+
+log = logging.getLogger(__name__)
+
+
+def _txn_dict(t: Any) -> dict[str, Any]:
+    return t.to_dict() if hasattr(t, "to_dict") else dict(t)
+
+
+def sync_transactions(
+    client: plaid_api.PlaidApi, access: str, data: AppData
+) -> tuple[AppData, list[str]]:
+    warnings: list[str] = []
+    cursor = data.plaid_transactions_cursor
+    options = None
+    if not cursor and data.transactions_lookback_days > 90:
+        options = TransactionsSyncRequestOptions(
+            days_requested=min(data.transactions_lookback_days, 730)
+        )
+
+    by_id = {t.transaction_id: t for t in data.transaction_cache}
+    had_cursor = bool(cursor)
+
+    for _ in range(500):
+        req = TransactionsSyncRequest(
+            access_token=access,
+            cursor=cursor,
+            options=options,
+        )
+        options = None
+        try:
+            resp = client.transactions_sync(req)
+        except Exception:
+            log.exception("transactions_sync failed")
+            warnings.append(
+                "Transaction history sync failed; using cached transactions."
+            )
+            break
+
+        resp_d = resp.to_dict() if hasattr(resp, "to_dict") else dict(resp)
+        for raw in resp_d.get("added", []) + resp_d.get("modified", []):
+            d = _txn_dict(raw)
+            tx = _plaid_tx_to_snapshot(d)
+            if tx:
+                by_id[tx.transaction_id] = tx
+        for raw in resp_d.get("removed", []):
+            d = _txn_dict(raw)
+            tid = d.get("transaction_id")
+            if tid and tid in by_id:
+                del by_id[tid]
+
+        cursor = resp_d.get("next_cursor")
+        if not resp_d.get("has_more"):
+            break
+
+    data.plaid_transactions_cursor = cursor
+    data.transaction_cache = _prune_cache(
+        list(by_id.values()), data.transactions_lookback_days
+    )
+    if not had_cursor and data.transaction_cache:
+        warnings.append(
+            f"Loaded {len(data.transaction_cache)} transactions for bill discovery."
+        )
+    return data, warnings
+
+
+def _plaid_tx_to_snapshot(d: dict[str, Any]) -> TransactionSnapshot | None:
+    tid = d.get("transaction_id")
+    if not tid:
+        return None
+    amt = d.get("amount")
+    if amt is None:
+        return None
+    dt = d.get("date") or d.get("authorized_date")
+    if not dt:
+        return None
+    if isinstance(dt, date):
+        ds = dt.isoformat()
+    else:
+        ds = str(dt)[:10]
+    return TransactionSnapshot(
+        transaction_id=tid,
+        date=ds,
+        amount=float(amt),
+        merchant_name=d.get("merchant_name"),
+        name=d.get("name") or "",
+        account_id=d.get("account_id"),
+        pending=bool(d.get("pending")),
+    )
+
+
+def _prune_cache(
+    items: list[TransactionSnapshot], lookback_days: int
+) -> list[TransactionSnapshot]:
+    cutoff = (date.today() - timedelta(days=lookback_days)).isoformat()
+    kept = [t for t in items if t.date >= cutoff and not t.pending]
+    kept.sort(key=lambda t: t.date)
+    return kept
+
+
+@dataclass
+class MerchantGroup:
+    norm: str
+    display_name: str
+    direction: Literal["inflow", "outflow"]
+    dates: list[date]
+    amounts: list[float]
+    sample_tx_ids: list[str]
+
+
+def group_merchants(
+    transactions: list[TransactionSnapshot], since: date
+) -> list[MerchantGroup]:
+    buckets: dict[tuple[str, str], MerchantGroup] = {}
+    for t in transactions:
+        pd = parse_plaid_date(t.date)
+        if not pd or pd < since:
+            continue
+        label = t.merchant_name or t.name
+        norm = normalize_merchant(label)
+        if not norm:
+            continue
+        direction: Literal["inflow", "outflow"] = (
+            "inflow" if t.amount < 0 else "outflow"
+        )
+        key = (norm, direction)
+        if key not in buckets:
+            buckets[key] = MerchantGroup(
+                norm=norm,
+                display_name=label or norm,
+                direction=direction,
+                dates=[],
+                amounts=[],
+                sample_tx_ids=[],
+            )
+        g = buckets[key]
+        g.dates.append(pd)
+        g.amounts.append(abs(t.amount))
+        if len(g.sample_tx_ids) < 5:
+            g.sample_tx_ids.append(t.transaction_id)
+    out = list(buckets.values())
+    for g in out:
+        g.dates.sort()
+    return out
+
+
+def infer_cadence(dates: list[date]) -> Cadence:
+    if len(dates) < 2:
+        return "unknown"
+    gaps = [
+        (dates[i] - dates[i - 1]).days for i in range(1, len(dates))
+    ]
+    if not gaps:
+        return "unknown"
+    med = statistics.median(gaps)
+    if len(dates) >= 3:
+        days = [d.day for d in dates]
+        if max(days) - min(days) <= 3 and med > 20:
+            return "monthly"
+    if 12 <= med <= 16:
+        return "biweekly"
+    if 5 <= med <= 9:
+        return "weekly"
+    if 25 <= med <= 35:
+        return "monthly"
+    if 13 <= med <= 17:
+        return "biweekly"
+    return "unknown"
+
+
+def _stream_exists_for_merchant(data: AppData, norm: str, direction: str) -> bool:
+    for s in data.streams.values():
+        sm = normalize_merchant(s.merchant_name or s.description)
+        if sm == norm and s.direction == direction:
+            return True
+    return False
+
+
+def discover_stream_candidates(data: AppData) -> AppData:
+    since = date.today() - timedelta(days=data.transactions_lookback_days)
+    groups = group_merchants(data.transaction_cache, since)
+    for g in groups:
+        if len(g.dates) < 3:
+            continue
+        if _stream_exists_for_merchant(data, g.norm, g.direction):
+            continue
+        norm = g.norm
+        if norm and any(
+            norm == b or norm.startswith(b) for b in data.merchant_blocklist
+        ):
+            continue
+        cadence = infer_cadence(g.dates)
+        if cadence == "unknown":
+            continue
+        avg_amt = statistics.mean(g.amounts)
+        last = g.dates[-1]
+        sid = f"discovered:{g.direction}:{norm}"
+        suggestion = suggest_role(
+            g.direction, None, g.display_name, data.merchant_blocklist
+        )
+        stored_role = data.merchant_roles.get(norm)
+        role: StreamRole = "unclassified"
+        review_status = "auto_suggested"
+        needs_review = True
+        if stored_role in ("bill", "income"):
+            role = stored_role
+            review_status = "auto_suggested"
+        elif suggestion:
+            pass
+        inc = StreamRecord(
+            stream_id=sid,
+            direction=g.direction,
+            description=g.display_name,
+            merchant_name=g.display_name,
+            amount=round(avg_amt, 2),
+            average_amount=round(avg_amt, 2),
+            frequency=cadence,
+            next_date=last,
+            last_date=last,
+            role=role,
+            review_status=review_status,
+            suggested_role=suggestion,
+            needs_review=needs_review,
+            plaid_status="DISCOVERED",
+            is_active=True,
+        )
+        data.streams[sid] = merge_stream(
+            data.streams.get(sid), inc, data.merchant_blocklist
+        )
+    return data
+
+
+def apply_merchant_roles(data: AppData) -> AppData:
+    for s in data.streams.values():
+        norm = normalize_merchant(s.merchant_name or s.description)
+        if not norm:
+            continue
+        stored = data.merchant_roles.get(norm)
+        if not stored:
+            continue
+        if stored in ("not_recurring", "ignored"):
+            s.role = stored
+            s.review_status = "confirmed"
+            s.needs_review = False
+        elif stored in ("bill", "income") and s.review_status != "confirmed":
+            s.role = stored
+            if s.review_status == "pending":
+                s.review_status = "auto_suggested"
+    return data
+
+
+def merchant_review_items(data: AppData) -> list[dict[str, Any]]:
+    since = date.today() - timedelta(days=data.transactions_lookback_days)
+    groups = group_merchants(data.transaction_cache, since)
+    out: list[dict[str, Any]] = []
+    for g in groups:
+        if len(g.dates) < 2:
+            continue
+        norm = g.norm
+        if norm in data.merchant_roles:
+            continue
+        if any(norm == b or norm.startswith(b) for b in data.merchant_blocklist):
+            continue
+        cadence = infer_cadence(g.dates)
+        avg_amt = statistics.mean(g.amounts) if g.amounts else 0.0
+        recent = [d.isoformat() for d in g.dates[-3:]]
+        sid = f"discovered:{g.direction}:{norm}"
+        stream = data.streams.get(sid)
+        needs = True
+        if stream and not stream.needs_review and stream.review_status == "confirmed":
+            needs = False
+        if stream and stream.role in ("not_recurring", "ignored"):
+            continue
+        if not needs and stream:
+            continue
+        suggestion = suggest_role(
+            g.direction, None, g.display_name, data.merchant_blocklist
+        )
+        out.append(
+            {
+                "norm": norm,
+                "display_name": g.display_name,
+                "direction": g.direction,
+                "cadence": cadence,
+                "average_amount": round(avg_amt, 2),
+                "count": len(g.dates),
+                "recent_dates": recent,
+                "suggested_role": suggestion or stream.suggested_role if stream else suggestion,
+                "stream_id": stream.stream_id if stream else sid,
+                "needs_review": needs,
+            }
+        )
+    out.sort(key=lambda x: (-x["average_amount"], x["display_name"]))
+    return out
+
+
+def apply_merchant_patch(
+    data: AppData, norm: str, role: StreamRole
+) -> tuple[AppData, StreamRecord | None]:
+    data.merchant_roles[norm] = role
+    rec: StreamRecord | None = None
+    for s in data.streams.values():
+        sm = normalize_merchant(s.merchant_name or s.description)
+        if sm == norm:
+            rec = s
+            break
+    if rec is None:
+        since = date.today() - timedelta(days=data.transactions_lookback_days)
+        for g in group_merchants(data.transaction_cache, since):
+            if g.norm != norm:
+                continue
+            cadence = infer_cadence(g.dates)
+            sid = f"discovered:{g.direction}:{norm}"
+            rec = StreamRecord(
+                stream_id=sid,
+                direction=g.direction,
+                description=g.display_name,
+                merchant_name=g.display_name,
+                amount=round(statistics.mean(g.amounts), 2),
+                average_amount=round(statistics.mean(g.amounts), 2),
+                frequency=cadence,
+                next_date=g.dates[-1],
+                last_date=g.dates[-1],
+                role=role,
+                review_status="confirmed",
+                needs_review=False,
+            )
+            data.streams[sid] = rec
+            break
+    if rec:
+        rec.role = role
+        rec.review_status = "confirmed"
+        rec.needs_review = False
+        data.streams[rec.stream_id] = rec
+    return data, rec

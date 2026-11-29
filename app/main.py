@@ -18,7 +18,15 @@ from app.auth import (
 )
 from app.config import app_password_configured, get_settings
 from app.models import AppData, PlanInput
-from app.planner import compute_plan
+from app.planner import (
+    compute_plan,
+    plan_input_from_app,
+    project_through_after_next_payday,
+)
+from app.transaction_discovery import (
+    apply_merchant_patch,
+    merchant_review_items,
+)
 from app.plaid_sync import (
     create_link_token,
     exchange_public_token,
@@ -53,6 +61,10 @@ class StreamPatch(BaseModel):
     acknowledge_update: bool | None = None
     block_merchant: bool | None = None
     override: dict[str, Any] | None = None
+
+
+class MerchantPatch(BaseModel):
+    role: str
 
 
 @app.get("/")
@@ -181,13 +193,60 @@ def plaid_sync(request: Request):
         result = sync_from_plaid(data)
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
-    save_app_data_flexible(result.data)
+    data = result.data
+    horizon = project_through_after_next_payday(data.income)
+    data.project_through = horizon.isoformat()
+    plan_payload: dict[str, Any] | None = None
+    plan_error: str | None = None
+    try:
+        plan_payload = compute_plan(plan_input_from_app(data))
+    except ValueError as e:
+        plan_error = str(e)
+    save_app_data_flexible(data)
+    merchant_review = merchant_review_items(data)
     return {
         "ok": True,
-        "needs_review_count": needs_review_count(result.data),
+        "needs_review_count": needs_review_count(data),
         "warnings": result.warnings,
         "credit_cards_from_plaid": result.credit_cards_from_plaid,
-        "data": result.data.model_dump(mode="json"),
+        "data": data.model_dump(mode="json"),
+        "merchant_review": merchant_review,
+        "plan": plan_payload,
+        "plan_error": plan_error,
+    }
+
+
+@app.get("/api/merchants/review")
+def merchants_review(request: Request):
+    _auth(request)
+    data = load_app_data_flexible()
+    return {
+        "merchants": merchant_review_items(data),
+        "needs_review_count": needs_review_count(data),
+    }
+
+
+@app.patch("/api/merchants/{norm}")
+def patch_merchant(norm: str, body: MerchantPatch, request: Request):
+    _auth(request)
+    data = load_app_data_flexible()
+    try:
+        data, rec = apply_merchant_patch(data, norm, body.role)  # type: ignore[arg-type]
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    plan_payload: dict[str, Any] | None = None
+    try:
+        plan_payload = compute_plan(plan_input_from_app(data))
+    except ValueError:
+        plan_payload = None
+    save_app_data_flexible(data)
+    return {
+        "ok": True,
+        "stream": rec.model_dump(mode="json") if rec else None,
+        "needs_review_count": needs_review_count(data),
+        "merchant_review": merchant_review_items(data),
+        "plan": plan_payload,
+        "data": data.model_dump(mode="json"),
     }
 
 

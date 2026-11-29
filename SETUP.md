@@ -108,6 +108,8 @@ Only when you want **Connect bank** / **Sync** to work.
 6. In the app: **Connect bank** → use Plaid’s **Sandbox** test user (see [Plaid Sandbox docs](https://plaid.com/docs/sandbox/)).
 7. **Sync** → **Review queue** → confirm real bills, dismiss junk.
 
+**Bank link between sessions:** Plaid access tokens are stored encrypted inside your app data (`TOKEN_FERNET_KEY` required). For the link to survive server restarts or Vercel deploys, set **`DATABASE_URL`** (Neon) and keep the same `TOKEN_FERNET_KEY`. Each **Sync** refreshes balances, transaction history (up to ~6 months), and runs an automatic plan through the day after your next payday.
+
 **Credit cards:** After sync, balances appear when your bank shares credit accounts in Plaid. If not, use **+ Add card manually** — pay-window suggestions work with manual balances too.
 
 ---

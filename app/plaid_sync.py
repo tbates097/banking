@@ -13,6 +13,7 @@ from plaid.model.item_public_token_exchange_request import (
 )
 from plaid.model.link_token_create_request import LinkTokenCreateRequest
 from plaid.model.link_token_create_request_user import LinkTokenCreateRequestUser
+from plaid.model.link_token_transactions import LinkTokenTransactions
 from plaid.model.products import Products
 from plaid.model.transactions_recurring_get_request import (
     TransactionsRecurringGetRequest,
@@ -22,9 +23,15 @@ from dataclasses import dataclass, field
 
 from app.config import get_settings
 from app.credit_cards import merge_credit_cards_from_plaid
+from app.income_infer import infer_income
 from app.models import AppData
 from app.stream_review import merge_plaid_streams
 from app.store import decrypt_token, encrypt_token
+from app.transaction_discovery import (
+    apply_merchant_roles,
+    discover_stream_candidates,
+    sync_transactions,
+)
 
 log = logging.getLogger(__name__)
 
@@ -64,6 +71,7 @@ def create_link_token(user_id: str = "default-user") -> str:
         country_codes=[CountryCode("US")],
         language="en",
         user=LinkTokenCreateRequestUser(client_user_id=user_id),
+        transactions=LinkTokenTransactions(days_requested=730),
     )
     resp = client.link_token_create(req)
     return resp["link_token"]
@@ -118,6 +126,9 @@ def sync_from_plaid(data: AppData) -> SyncResult:
     cc_count, cc_warn = merge_credit_cards_from_plaid(data, balance_accounts)
     warnings.extend(cc_warn)
 
+    data, tx_warn = sync_transactions(client, access, data)
+    warnings.extend(tx_warn)
+
     req = TransactionsRecurringGetRequest(access_token=access)
     rec = client.transactions_recurring_get(req)
 
@@ -127,23 +138,12 @@ def sync_from_plaid(data: AppData) -> SyncResult:
     inflows = [_d(s) for s in rec["inflow_streams"]]
     outflows = [_d(s) for s in rec["outflow_streams"]]
     data = merge_plaid_streams(data, inflows, outflows)
-    _apply_income_from_streams(data)
+    data = discover_stream_candidates(data)
+    data = apply_merchant_roles(data)
+    data = infer_income(data)
     return SyncResult(
         data=data, warnings=warnings, credit_cards_from_plaid=cc_count
     )
-
-
-def _apply_income_from_streams(data: AppData) -> None:
-    for s in data.streams.values():
-        if s.review_status != "confirmed" or s.role != "income":
-            continue
-        amt = s.override.amount if s.override.amount is not None else s.amount
-        if s.frequency == "monthly" and s.next_date:
-            data.income.rental_amount = amt
-            data.income.rental_day = s.next_date.day
-        elif s.frequency == "biweekly" and s.next_date:
-            data.income.paycheck_amount = amt
-            data.income.paycheck_next = s.next_date.isoformat()
 
 
 def serialize_plaid(obj: Any) -> Any:

@@ -410,6 +410,9 @@
 
     <div class="span-2" id="review-wrap">
       <div class="note-caption" style="margin-bottom:8px;">Review queue</div>
+      <p class="hint" style="margin-top:0;">Grouped by merchant from your transaction history — confirm bills and income once; we remember the name next sync.</p>
+      <div id="merchant-review-list"></div>
+      <div class="feed-divider" style="margin:12px 0 8px;">Individual streams</div>
       <div id="review-list"></div>
     </div>
 
@@ -436,6 +439,8 @@ let ccs = [];
 let creditCards = [];
 let streamsMap = {};
 let goals = [];
+let merchantReview = [];
+let merchantPendingReview = [];
 
 async function api(path, opts={}) {
   const r = await fetch(path, { credentials: 'same-origin', headers: {'Content-Type':'application/json', ...opts.headers}, ...opts });
@@ -494,14 +499,27 @@ async function loadState() {
   document.getElementById('r-amt').value = state.income?.rental_amount ?? 900;
   document.getElementById('r-day').value = state.income?.rental_day ?? 5;
   if (state.project_through) document.getElementById('tgt').value = state.project_through;
-  document.getElementById('btn-connect').style.display = res.plaid_configured ? '' : 'none';
+  const btnConn = document.getElementById('btn-connect');
+  btnConn.style.display = res.plaid_configured ? '' : 'none';
+  if (state.plaid_item_id) {
+    document.getElementById('sync-status').textContent = 'Bank connected — Sync to refresh.';
+    btnConn.textContent = 'Reconnect bank';
+  }
   updateReviewBanner(res.needs_review_count);
+  renderMerchantReview();
   renderReview();
   renderBillsUi();
   renderCC();
   renderCreditCards();
   renderGoals();
   setDefaultDates();
+  if (state.plaid_item_id) {
+    try {
+      const mr = await api('/api/merchants/review');
+      merchantReview = mr.merchants || [];
+      renderMerchantReview();
+    } catch (e) {}
+  }
 }
 
 async function saveState() {
@@ -531,9 +549,17 @@ function setDefaultDates() {
     const nw = new Date(t); nw.setDate(t.getDate() + daysToWed);
     document.getElementById('pc-next').value = nw.toISOString().slice(0,10);
   }
+  const pcStr = document.getElementById('pc-next').value;
   if (!document.getElementById('tgt').value) {
-    const tgt = new Date(t); tgt.setDate(t.getDate() + 60);
-    document.getElementById('tgt').value = tgt.toISOString().slice(0,10);
+    if (pcStr) {
+      const pc = new Date(pcStr + 'T00:00:00');
+      while (pc <= t) pc.setDate(pc.getDate() + 14);
+      const aft = new Date(pc); aft.setDate(pc.getDate() + 1);
+      document.getElementById('tgt').value = aft.toISOString().slice(0,10);
+    } else {
+      const tgt = new Date(t); tgt.setDate(t.getDate() + 60);
+      document.getElementById('tgt').value = tgt.toISOString().slice(0,10);
+    }
   }
 }
 
@@ -546,6 +572,50 @@ function updateReviewBanner(n) {
 function openReview() {
   document.getElementById('review-wrap').classList.add('open');
   document.getElementById('review-wrap').scrollIntoView({ behavior: 'smooth' });
+}
+
+function renderMerchantReview() {
+  const el = document.getElementById('merchant-review-list');
+  if (!el) return;
+  const pending = (merchantReview || []).filter(m => m.needs_review);
+  if (!pending.length) {
+    el.innerHTML = '<p class="hint">No merchants waiting — run Sync or classify streams below.</p>';
+    return;
+  }
+  merchantPendingReview = pending;
+  el.innerHTML = pending.map((m, i) => `
+    <div class="review-note">
+      <strong>${esc(m.display_name)}</strong>
+      <span class="tag">${m.direction}</span>
+      <div class="hint">${f(m.average_amount)} avg · ${m.cadence} · ${m.count} payments · recent ${(m.recent_dates||[]).join(', ')}</div>
+      ${m.suggested_role ? `<div class="hint">Suggested: ${m.suggested_role}</div>` : ''}
+      <div class="review-actions">
+        <button class="btn btn-sm" onclick="classifyMerchantByIdx(${i},'bill')">Bill</button>
+        <button class="btn btn-sm" onclick="classifyMerchantByIdx(${i},'income')">Income</button>
+        <button class="btn btn-sm" onclick="classifyMerchantByIdx(${i},'not_recurring')">Not a bill</button>
+      </div>
+    </div>`).join('');
+}
+
+function classifyMerchantByIdx(i, role) {
+  const m = merchantPendingReview[i];
+  if (!m) return;
+  classifyMerchant(m.norm, role);
+}
+
+async function classifyMerchant(norm, role) {
+  const res = await api(`/api/merchants/${encodeURIComponent(norm)}`, { method: 'PATCH', body: JSON.stringify({ role }) });
+  if (res.data) {
+    state = res.data;
+    streamsMap = state.streams || {};
+  }
+  merchantReview = res.merchant_review || [];
+  updateReviewBanner(res.needs_review_count);
+  renderMerchantReview();
+  renderReview();
+  renderBillsUi();
+  await saveState();
+  if (res.plan) renderPlan(res.plan);
 }
 
 function streamList() {
@@ -771,39 +841,35 @@ async function syncBank() {
     state = res.data;
     streamsMap = state.streams || {};
     creditCards = state.credit_cards || [];
+    merchantReview = res.merchant_review || [];
     showCcBanner(res.warnings);
     document.getElementById('bal').value = state.balance;
     document.getElementById('pc-amt').value = state.income?.paycheck_amount ?? '';
     document.getElementById('pc-next').value = state.income?.paycheck_next || '';
     document.getElementById('r-amt').value = state.income?.rental_amount ?? '';
+    document.getElementById('r-day').value = state.income?.rental_day ?? 5;
+    if (state.project_through) document.getElementById('tgt').value = state.project_through;
     updateReviewBanner(res.needs_review_count);
+    renderMerchantReview();
     renderReview(); renderBillsUi(); renderCreditCards();
-    document.getElementById('sync-status').textContent = 'Sync complete.';
-    openReview();
+    let status = 'Sync complete.';
+    if (res.plan_error) status += ' Plan pending: ' + res.plan_error;
+    else if (res.plan) {
+      renderPlan(res.plan);
+      status += ' Plan through next payday.';
+    }
+    document.getElementById('sync-status').textContent = status;
+    if ((merchantReview||[]).some(m => m.needs_review) || res.needs_review_count) openReview();
     await saveState();
   } catch (e) {
     document.getElementById('sync-status').textContent = e.message;
   }
 }
 
-async function calc() {
-  setDefaultDates();
-  pullForm();
-  await saveState();
-  const body = {
-    balance: state.balance,
-    buffer: state.buffer,
-    income: state.income,
-    manual_bills: manualBills,
-    cc_payments: ccs,
-    credit_cards: creditCards,
-    streams: streamList(),
-    goals: goals.filter(g => g.active !== false),
-    project_through: document.getElementById('tgt').value,
-  };
-  const res = await api('/api/plan', { method: 'POST', body: JSON.stringify(body) });
+function renderPlan(res) {
   const s = res.summary;
   const zone = document.getElementById('results-zone');
+  const suggestWarn = s.plan_note ? `<div class="banner-warn show" style="margin-bottom:12px;">${esc(s.plan_note)}</div>` : '';
   const metricsHtml = `
     <div class="feed-divider">Plan</div>
     <div class="metric-note">
@@ -856,9 +922,28 @@ async function calc() {
         <div class="tl-bal" style="text-align:right;color:var(--dim)">${f(r.bal_after)}</div>
       </div>`).join('')}`;
 
-  zone.innerHTML = metricsHtml + (goalsHtml || '<div class="hint span-2">Add a savings goal to see guidance.</div>') + winsHtml + tlHtml;
+  zone.innerHTML = suggestWarn + metricsHtml + (goalsHtml || '<div class="hint span-2">Add a savings goal to see guidance.</div>') + winsHtml + tlHtml;
   zone.classList.add('open');
   zone.scrollIntoView({ behavior: 'smooth' });
+}
+
+async function calc() {
+  setDefaultDates();
+  pullForm();
+  await saveState();
+  const body = {
+    balance: state.balance,
+    buffer: state.buffer,
+    income: state.income,
+    manual_bills: manualBills,
+    cc_payments: ccs,
+    credit_cards: creditCards,
+    streams: streamList(),
+    goals: goals.filter(g => g.active !== false),
+    project_through: document.getElementById('tgt').value,
+  };
+  const res = await api('/api/plan', { method: 'POST', body: JSON.stringify(body) });
+  renderPlan(res);
 }
 
 if (!manualBills.length) {

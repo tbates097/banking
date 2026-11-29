@@ -85,6 +85,21 @@ def test_new_stream_pending():
     assert merged.needs_review is True
 
 
+def test_confirm_bill_stores_merchant_role():
+    data = AppData()
+    data.streams["x"] = StreamRecord(
+        stream_id="x",
+        direction="outflow",
+        merchant_name="ACME Electric",
+        description="ACME",
+        amount=90,
+        frequency="monthly",
+        next_date=date(2025, 1, 1),
+    )
+    apply_stream_patch(data, "x", {"role": "bill"})
+    assert data.merchant_roles.get(normalize_merchant("ACME Electric")) == "bill"
+
+
 def test_blocklist_on_patch():
     data = AppData()
     data.streams["x"] = StreamRecord(
