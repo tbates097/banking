@@ -29,6 +29,91 @@ def checking_transactions(data: AppData) -> list[TransactionSnapshot]:
     return [t for t in data.transaction_cache if t.account_id == cid]
 
 
+def review_window_dates(today: date | None = None) -> tuple[date, date]:
+    """First day of previous calendar month through today."""
+    today = today or date.today()
+    if today.month == 1:
+        start = date(today.year - 1, 12, 1)
+    else:
+        start = date(today.year, today.month - 1, 1)
+    return start, today
+
+
+def transaction_review_items(data: AppData) -> list[dict[str, Any]]:
+    start, end = review_window_dates()
+    out: list[dict[str, Any]] = []
+    for t in checking_transactions(data):
+        pd = parse_plaid_date(t.date)
+        if not pd or pd < start or pd > end:
+            continue
+        label = (t.merchant_name or t.name or "Unknown").strip()
+        norm = normalize_merchant(label)
+        if norm and any(
+            norm == b or norm.startswith(b) for b in data.merchant_blocklist
+        ):
+            continue
+        direction: Literal["inflow", "outflow"] = (
+            "inflow" if t.amount < 0 else "outflow"
+        )
+        stored = data.merchant_roles.get(norm) if norm else None
+        acct = t.account_id or data.checking_account_id
+        out.append(
+            {
+                "transaction_id": t.transaction_id,
+                "date": t.date,
+                "amount": round(abs(t.amount), 2),
+                "direction": direction,
+                "display_name": label,
+                "norm": norm or label.lower(),
+                "account_id": acct,
+                "account_label": account_display_label(data, acct),
+                "merchant_role": stored,
+                "needs_review": stored is None,
+            }
+        )
+    out.sort(key=lambda x: (x["date"], x["display_name"]), reverse=True)
+    return out
+
+
+def unreviewed_transactions_count(data: AppData) -> int:
+    return sum(1 for t in transaction_review_items(data) if t["needs_review"])
+
+
+def review_diagnostics(data: AppData) -> dict[str, Any]:
+    start, end = review_window_dates()
+    checking = checking_transactions(data)
+    in_window = [
+        t
+        for t in checking
+        if (pd := parse_plaid_date(t.date)) and start <= pd <= end
+    ]
+    groups_180 = group_merchants(
+        checking,
+        date.today() - timedelta(days=data.transactions_lookback_days),
+    )
+    skipped_cadence = 0
+    skipped_few = 0
+    for g in groups_180:
+        if len(g.dates) < 2:
+            skipped_few += 1
+            continue
+        if infer_cadence(g.dates) == "unknown":
+            skipped_cadence += 1
+    return {
+        "window_start": start.isoformat(),
+        "window_end": end.isoformat(),
+        "checking_transactions_cached": len(checking),
+        "transactions_in_review_window": len(in_window),
+        "unreviewed_in_window": unreviewed_transactions_count(data),
+        "merchant_groups_lookback": len(groups_180),
+        "groups_skipped_lt2_payments": skipped_few,
+        "groups_skipped_unknown_cadence": skipped_cadence,
+        "plaid_recurring_streams": sum(
+            1 for s in data.streams.values() if s.plaid_status not in (None, "DISCOVERED")
+        ),
+    }
+
+
 def _txn_dict(t: Any) -> dict[str, Any]:
     return t.to_dict() if hasattr(t, "to_dict") else dict(t)
 
@@ -216,8 +301,9 @@ def _stream_exists_for_merchant(data: AppData, norm: str, direction: str) -> boo
 def discover_stream_candidates(data: AppData) -> AppData:
     since = date.today() - timedelta(days=data.transactions_lookback_days)
     groups = group_merchants(checking_transactions(data), since)
+    min_hits = 2
     for g in groups:
-        if len(g.dates) < 3:
+        if len(g.dates) < min_hits:
             continue
         if _stream_exists_for_merchant(data, g.norm, g.direction):
             continue
@@ -227,7 +313,9 @@ def discover_stream_candidates(data: AppData) -> AppData:
         ):
             continue
         cadence = infer_cadence(g.dates)
-        if cadence == "unknown":
+        if cadence == "unknown" and g.direction == "outflow" and len(g.dates) >= 2:
+            cadence = "monthly"
+        elif cadence == "unknown":
             continue
         avg_amt = statistics.mean(g.amounts)
         last = g.dates[-1]
@@ -246,6 +334,7 @@ def discover_stream_candidates(data: AppData) -> AppData:
             pass
         inc = StreamRecord(
             stream_id=sid,
+            account_id=data.checking_account_id,
             direction=g.direction,
             description=g.display_name,
             merchant_name=g.display_name,

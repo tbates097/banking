@@ -26,6 +26,8 @@ from app.planner import (
 from app.transaction_discovery import (
     apply_merchant_patch,
     merchant_review_items,
+    review_diagnostics,
+    transaction_review_items,
 )
 from app.plaid_sync import (
     create_link_token,
@@ -204,6 +206,7 @@ def plaid_sync(request: Request):
         plan_error = str(e)
     save_app_data_flexible(data)
     merchant_review = merchant_review_items(data)
+    tx_review = transaction_review_items(data)
     return {
         "ok": True,
         "needs_review_count": needs_review_count(data),
@@ -211,6 +214,8 @@ def plaid_sync(request: Request):
         "credit_cards_from_plaid": result.credit_cards_from_plaid,
         "data": data.model_dump(mode="json"),
         "merchant_review": merchant_review,
+        "transaction_review": tx_review,
+        "review_diagnostics": review_diagnostics(data),
         "plan": plan_payload,
         "plan_error": plan_error,
     }
@@ -222,6 +227,17 @@ def merchants_review(request: Request):
     data = load_app_data_flexible()
     return {
         "merchants": merchant_review_items(data),
+        "needs_review_count": needs_review_count(data),
+    }
+
+
+@app.get("/api/transactions/review")
+def transactions_review(request: Request):
+    _auth(request)
+    data = load_app_data_flexible()
+    return {
+        "transactions": transaction_review_items(data),
+        "diagnostics": review_diagnostics(data),
         "needs_review_count": needs_review_count(data),
     }
 
@@ -245,6 +261,8 @@ def patch_merchant(norm: str, body: MerchantPatch, request: Request):
         "stream": rec.model_dump(mode="json") if rec else None,
         "needs_review_count": needs_review_count(data),
         "merchant_review": merchant_review_items(data),
+        "transaction_review": transaction_review_items(data),
+        "review_diagnostics": review_diagnostics(data),
         "plan": plan_payload,
         "data": data.model_dump(mode="json"),
     }

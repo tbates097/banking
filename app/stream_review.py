@@ -270,12 +270,18 @@ def merge_plaid_streams(
     return data
 
 
-def needs_review_count(data: AppData) -> int:
+def stream_needs_review_count(data: AppData) -> int:
     return sum(
         1
         for s in data.streams.values()
         if s.needs_review and stream_belongs_to_checking(data, s)
     )
+
+
+def needs_review_count(data: AppData) -> int:
+    from app.transaction_discovery import unreviewed_transactions_count
+
+    return stream_needs_review_count(data) + unreviewed_transactions_count(data)
 
 
 def apply_stream_patch(

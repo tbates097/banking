@@ -410,9 +410,10 @@
 
     <div class="span-2" id="review-wrap">
       <div class="note-caption" style="margin-bottom:8px;">Review queue</div>
-      <p class="hint" style="margin-top:0;">Grouped by merchant from your transaction history — confirm bills and income once; we remember the name next sync.</p>
-      <div id="merchant-review-list"></div>
-      <div class="feed-divider" style="margin:12px 0 8px;">Individual streams</div>
+      <p class="hint" style="margin-top:0;">All checking transactions from last month and this month — classify payees once; we remember the name next sync.</p>
+      <div id="review-diagnostics" class="hint" style="margin-bottom:8px;"></div>
+      <div id="transaction-review-list"></div>
+      <div class="feed-divider" style="margin:12px 0 8px;">Recurring streams (from bank)</div>
       <div id="review-list"></div>
     </div>
 
@@ -441,6 +442,8 @@ let streamsMap = {};
 let goals = [];
 let merchantReview = [];
 let merchantPendingReview = [];
+let transactionReview = [];
+let reviewDiagnostics = null;
 
 async function api(path, opts={}) {
   const r = await fetch(path, { credentials: 'same-origin', headers: {'Content-Type':'application/json', ...opts.headers}, ...opts });
@@ -506,7 +509,6 @@ async function loadState() {
     btnConn.textContent = 'Reconnect bank';
   }
   updateReviewBanner(res.needs_review_count);
-  renderMerchantReview();
   renderReview();
   renderBillsUi();
   renderCC();
@@ -515,9 +517,10 @@ async function loadState() {
   setDefaultDates();
   if (state.plaid_item_id) {
     try {
-      const mr = await api('/api/merchants/review');
-      merchantReview = mr.merchants || [];
-      renderMerchantReview();
+      const tr = await api('/api/transactions/review');
+      transactionReview = tr.transactions || [];
+      reviewDiagnostics = tr.diagnostics || null;
+      renderTransactionReview();
     } catch (e) {}
   }
 }
@@ -593,34 +596,43 @@ function accountLabelForReview(accountId, serverLabel) {
   return 'Account ···' + accountId.slice(-4);
 }
 
-function renderMerchantReview() {
-  const el = document.getElementById('merchant-review-list');
+function renderReviewDiagnostics() {
+  const el = document.getElementById('review-diagnostics');
+  if (!el || !reviewDiagnostics) { if (el) el.textContent = ''; return; }
+  const d = reviewDiagnostics;
+  el.textContent = `${d.transactions_in_review_window ?? 0} checking txns (${d.window_start} – ${d.window_end}) · ${d.unreviewed_in_window ?? 0} unclassified · ${d.groups_skipped_unknown_cadence ?? 0} merchant patterns skipped (unknown cadence) · cache ${d.checking_transactions_cached ?? 0}`;
+}
+
+function renderTransactionReview() {
+  const el = document.getElementById('transaction-review-list');
   if (!el) return;
-  const pending = (merchantReview || []).filter(m => m.needs_review);
-  if (!pending.length) {
-    el.innerHTML = '<p class="hint">No merchants waiting — run Sync or classify streams below.</p>';
+  renderReviewDiagnostics();
+  const rows = transactionReview || [];
+  if (!rows.length) {
+    el.innerHTML = '<p class="hint">No checking transactions in this window — run Sync after connecting your bank.</p>';
     return;
   }
-  merchantPendingReview = pending;
-  el.innerHTML = pending.map((m, i) => `
-    <div class="review-note">
-      <strong>${esc(m.display_name)}</strong>
-      <span class="tag">${m.direction}</span>
-      <span class="tag">${esc(accountLabelForReview(m.account_id, m.account_label))}</span>
-      <div class="hint">${f(m.average_amount)} avg · ${m.cadence} · ${m.count} payments · recent ${(m.recent_dates||[]).join(', ')}</div>
-      ${m.suggested_role ? `<div class="hint">Suggested: ${m.suggested_role}</div>` : ''}
+  el.innerHTML = rows.map((t, i) => `
+    <div class="review-note ${t.needs_review ? '' : 'updated'}" style="${t.needs_review ? '' : 'opacity:0.85;'}">
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <strong>${esc(t.display_name)}</strong>
+        <span class="hint">${ds(t.date)} · ${t.direction === 'inflow' ? fs(t.amount) : '-' + f(t.amount)}</span>
+      </div>
+      <span class="tag">${t.direction}</span>
+      <span class="tag">${esc(accountLabelForReview(t.account_id, t.account_label))}</span>
+      ${t.merchant_role ? `<span class="tag">saved: ${esc(t.merchant_role)}</span>` : ''}
       <div class="review-actions">
-        <button class="btn btn-sm" onclick="classifyMerchantByIdx(${i},'bill')">Bill</button>
-        <button class="btn btn-sm" onclick="classifyMerchantByIdx(${i},'income')">Income</button>
-        <button class="btn btn-sm" onclick="classifyMerchantByIdx(${i},'not_recurring')">Not a bill</button>
+        <button class="btn btn-sm" onclick="classifyTxn(${i},'bill')">Bill</button>
+        <button class="btn btn-sm" onclick="classifyTxn(${i},'income')">Income</button>
+        <button class="btn btn-sm" onclick="classifyTxn(${i},'not_recurring')">Skip</button>
       </div>
     </div>`).join('');
 }
 
-function classifyMerchantByIdx(i, role) {
-  const m = merchantPendingReview[i];
-  if (!m) return;
-  classifyMerchant(m.norm, role);
+function classifyTxn(i, role) {
+  const t = (transactionReview || [])[i];
+  if (!t) return;
+  classifyMerchant(t.norm, role);
 }
 
 async function classifyMerchant(norm, role) {
@@ -629,9 +641,10 @@ async function classifyMerchant(norm, role) {
     state = res.data;
     streamsMap = state.streams || {};
   }
-  merchantReview = res.merchant_review || [];
+  transactionReview = res.transaction_review || [];
+  reviewDiagnostics = res.review_diagnostics || null;
   updateReviewBanner(res.needs_review_count);
-  renderMerchantReview();
+  renderTransactionReview();
   renderReview();
   renderBillsUi();
   await saveState();
@@ -874,7 +887,8 @@ async function syncBank() {
     state = res.data;
     streamsMap = state.streams || {};
     creditCards = state.credit_cards || [];
-    merchantReview = res.merchant_review || [];
+    transactionReview = res.transaction_review || [];
+    reviewDiagnostics = res.review_diagnostics || null;
     showCcBanner(res.warnings);
     document.getElementById('bal').value = state.balance;
     document.getElementById('pc-amt').value = state.income?.paycheck_amount ?? '';
@@ -883,7 +897,7 @@ async function syncBank() {
     document.getElementById('r-day').value = state.income?.rental_day ?? 5;
     if (state.project_through) document.getElementById('tgt').value = state.project_through;
     updateReviewBanner(res.needs_review_count);
-    renderMerchantReview();
+    renderTransactionReview();
     renderReview(); renderBillsUi(); renderCreditCards();
     let status = 'Sync complete.';
     if (res.plan_error) status += ' Plan pending: ' + res.plan_error;
@@ -892,7 +906,7 @@ async function syncBank() {
       status += ' Plan through next payday.';
     }
     document.getElementById('sync-status').textContent = status;
-    if ((merchantReview||[]).some(m => m.needs_review) || res.needs_review_count) openReview();
+    if ((transactionReview||[]).some(t => t.needs_review) || res.needs_review_count) openReview();
     await saveState();
   } catch (e) {
     document.getElementById('sync-status').textContent = e.message;
