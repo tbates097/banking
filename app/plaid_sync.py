@@ -37,6 +37,13 @@ from app.stream_review import (
     reopen_auto_classifications,
     suppress_non_checking_stream_reviews,
 )
+from app.plaid_items import (
+    append_plaid_item,
+    bank_linked,
+    ensure_plaid_items,
+    replace_plaid_items,
+    sync_legacy_fields,
+)
 from app.store import decrypt_token, encrypt_token
 from app.transaction_discovery import (
     apply_merchant_roles,
@@ -147,19 +154,9 @@ def _pick_checking_account(
     return checking, import_ids
 
 
-def sync_from_plaid(data: AppData) -> SyncResult:
-    token_cipher = data.plaid_access_token_enc
-    if not token_cipher:
-        raise ValueError("Bank not connected")
-    access = decrypt_token(token_cipher)
-    if not access:
-        raise ValueError(
-            "Bank token could not be decrypted. Reconnect the bank "
-            "(TOKEN_FERNET_KEY must match the key used when you first linked)."
-        )
-    client = plaid_client()
-    warnings: list[str] = []
-
+def _fetch_balance_accounts(
+    client: plaid_api.PlaidApi, access: str, warnings: list[str]
+) -> list[dict[str, Any]]:
     balance_accounts: list[dict[str, Any]] = []
     try:
         bal_resp = client.accounts_balance_get(
@@ -171,10 +168,60 @@ def sync_from_plaid(data: AppData) -> SyncResult:
         warnings.append(
             "Could not refresh balances from bank; using last known values where possible."
         )
-
     if not balance_accounts:
         acct_resp = client.accounts_get(AccountsGetRequest(access_token=access))
         balance_accounts = _account_dicts(acct_resp)
+    return balance_accounts
+
+
+def sync_from_plaid(data: AppData) -> SyncResult:
+    ensure_plaid_items(data)
+    if not bank_linked(data):
+        raise ValueError("Bank not connected")
+    client = plaid_client()
+    warnings: list[str] = []
+    all_by_id: dict[str, dict[str, Any]] = {}
+    account_item_map: dict[str, str] = {}
+    cc_total = 0
+
+    for item in data.plaid_items:
+        access = decrypt_token(item.access_token_enc)
+        if not access:
+            raise ValueError(
+                "Bank token could not be decrypted. Reconnect the bank "
+                "(TOKEN_FERNET_KEY must match the key used when you first linked)."
+            )
+        balance_accounts = _fetch_balance_accounts(client, access, warnings)
+        for acct in balance_accounts:
+            aid = acct.get("account_id")
+            if not aid:
+                continue
+            all_by_id[aid] = acct
+            account_item_map[aid] = item.item_id
+
+        data, tx_warn = sync_transactions(client, access, data, item)
+        warnings.extend(tx_warn)
+
+        rec_kw: dict[str, Any] = {"access_token": access}
+        item_checking, _ = _pick_checking_account(balance_accounts)
+        if item_checking:
+            rec_kw["account_ids"] = [item_checking["account_id"]]
+        elif data.checking_account_id and data.checking_account_id in all_by_id:
+            rec_kw["account_ids"] = [data.checking_account_id]
+        req = TransactionsRecurringGetRequest(**rec_kw)
+        try:
+            rec = client.transactions_recurring_get(req)
+
+            def _d(s: Any) -> dict[str, Any]:
+                return s.to_dict() if hasattr(s, "to_dict") else dict(s)
+
+            inflows = [_d(s) for s in rec["inflow_streams"]]
+            outflows = [_d(s) for s in rec["outflow_streams"]]
+            data = merge_plaid_streams(data, inflows, outflows)
+        except Exception:
+            log.exception("transactions_recurring_get failed for item %s", item.item_id)
+
+    balance_accounts = list(all_by_id.values())
 
     from app.account_reconcile import refresh_plaid_account_types
 
@@ -198,31 +245,28 @@ def sync_from_plaid(data: AppData) -> SyncResult:
 
     cc_count, cc_warn = merge_credit_cards_from_plaid(data, balance_accounts)
     warnings.extend(cc_warn)
+    cc_total = cc_count
 
-    data, tx_warn = sync_transactions(client, access, data)
-    warnings.extend(tx_warn)
     data, rec_warn = reconcile_accounts_from_transactions(data, balance_accounts)
     warnings.extend(rec_warn)
-    refresh_plaid_linked_accounts(data, balance_accounts)
+    refresh_plaid_linked_accounts(
+        data,
+        balance_accounts,
+        account_item_map=account_item_map,
+    )
     warnings.extend(validate_bill_account_alignment(data))
     if data.plaid_linked_accounts and not has_depository_linked(data):
         warnings.append(
-            "No checking account on this bank link — only credit cards are connected. "
-            "Open Add checking account (Plaid update) and share your checking for bill setup."
+            "No checking account linked — only credit cards are visible. "
+            "Add checking on an existing bank or connect another institution."
         )
+    sync_legacy_fields(data)
 
-    rec_kw: dict[str, Any] = {"access_token": access}
-    if data.checking_account_id:
-        rec_kw["account_ids"] = [data.checking_account_id]
-    req = TransactionsRecurringGetRequest(**rec_kw)
-    rec = client.transactions_recurring_get(req)
-
-    def _d(s: Any) -> dict[str, Any]:
-        return s.to_dict() if hasattr(s, "to_dict") else dict(s)
-
-    inflows = [_d(s) for s in rec["inflow_streams"]]
-    outflows = [_d(s) for s in rec["outflow_streams"]]
-    data = merge_plaid_streams(data, inflows, outflows)
+    if len(data.plaid_items) > 1:
+        warnings.append(
+            f"Syncing {len(data.plaid_items)} bank connections — "
+            "checking for bills, cards from any linked institution."
+        )
     if data.bill_setup_complete:
         data = discover_stream_candidates(data)
     data = apply_merchant_roles(data)
@@ -230,7 +274,7 @@ def sync_from_plaid(data: AppData) -> SyncResult:
     data = infer_income(data)
     suppress_non_checking_stream_reviews(data)
     return SyncResult(
-        data=data, warnings=warnings, credit_cards_from_plaid=cc_count
+        data=data, warnings=warnings, credit_cards_from_plaid=cc_total
     )
 
 
@@ -240,7 +284,20 @@ def serialize_plaid(obj: Any) -> Any:
     return obj
 
 
-def store_token(data: AppData, access_token: str, item_id: str) -> AppData:
-    data.plaid_access_token_enc = encrypt_token(access_token)
-    data.plaid_item_id = item_id
+def store_token(
+    data: AppData,
+    access_token: str,
+    item_id: str,
+    *,
+    institution_name: str = "",
+    replace: bool = True,
+) -> AppData:
+    if replace or not data.plaid_items:
+        data = replace_plaid_items(
+            data, access_token, item_id, institution_name=institution_name
+        )
+    else:
+        data = append_plaid_item(
+            data, access_token, item_id, institution_name=institution_name
+        )
     return data

@@ -77,6 +77,24 @@ class PlaidLinkedAccount(BaseModel):
     type: str = ""
     subtype: str | None = None
     txs_cached: int = 0
+    plaid_item_id: str | None = None
+
+
+class PlaidItemRecord(BaseModel):
+    item_id: str
+    access_token_enc: str
+    institution_name: str = ""
+    plaid_transactions_cursor: str | None = None
+    last_transactions_sync_status: str | None = None
+    linked_at: str | None = None
+
+
+class OnboardingProgress(BaseModel):
+    welcome_dismissed: bool = False
+    bank_linked: bool = False
+    accounts_configured: bool = False
+    bills_labeled: bool = False
+    setup_complete: bool = False
 
 
 class CreditCardAccount(BaseModel):
@@ -123,6 +141,8 @@ class AppData(BaseModel):
     credit_cards: list[CreditCardAccount] = Field(default_factory=list)
     plaid_access_token_enc: str | None = None
     plaid_item_id: str | None = None
+    plaid_items: list[PlaidItemRecord] = Field(default_factory=list)
+    onboarding_progress: OnboardingProgress = Field(default_factory=OnboardingProgress)
     checking_account_id: str | None = None
     checking_account_name: str | None = None
     checking_account_mask: str | None = None

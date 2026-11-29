@@ -386,6 +386,7 @@
         <button class="btn btn-go" id="btn-setup-sync" onclick="syncBankFromSetup()">Sync from bank</button>
         <button class="btn" id="btn-setup-reconnect" onclick="connectBank({fromSetup:true, mode:'update_accounts'})" style="display:none;">Add checking (same bank)</button>
         <button class="btn" id="btn-setup-new-bank" onclick="connectBank({fromSetup:true, mode:'new_institution'})" style="display:none;">Link different bank</button>
+        <button class="btn" id="btn-setup-add-bank" onclick="connectBank({fromSetup:true, mode:'add_institution'})" style="display:none;">Add another bank</button>
         <button class="btn" onclick="finishBillSetup()">Finish setup →</button>
       </div>
     </div>
@@ -404,6 +405,7 @@
       <li>Connect your bank through Plaid</li>
       <li>Pick checking for your bill list</li>
       <li>Label payees — finish when you're ready</li>
+      <li>SoFi checking + Capital One cards? Use <strong>Add another bank</strong> after the first link</li>
     </ul>
     <button class="btn btn-go" style="width:100%;margin-top:8px;" onclick="startFromWelcome()">Get started</button>
     <button class="btn" style="width:100%;margin-top:8px;" onclick="dismissWelcome()">I'll explore first</button>
@@ -457,6 +459,7 @@
     <div class="bank-quick-actions">
       <button class="btn btn-sm" type="button" onclick="syncBank()">Sync</button>
       <button class="btn btn-sm" type="button" onclick="connectBank({ mode: 'update_accounts' })">Add accounts</button>
+      <button class="btn btn-sm" type="button" id="btn-add-bank" style="display:none;" onclick="connectBank({ mode: 'add_institution' })">Add another bank</button>
       <button class="btn btn-sm" type="button" id="btn-bank-relabel" style="display:none;" onclick="editBillLabels()">Edit bill list</button>
     </div>
     <p class="hint" id="bank-sync-freshness" style="margin:4px 0 8px;"></p>
@@ -558,7 +561,12 @@ let transactionReview = [];
 let reviewDiagnostics = null;
 let linkedAccounts = null;
 let onboarding = null;
+let pendingPlaidLinkMode = 'first_link';
 let setupAutoSyncAttempted = false;
+
+function bankIsLinked() {
+  return !!((state.plaid_items && state.plaid_items.length) || state.plaid_item_id);
+}
 
 async function api(path, opts={}) {
   const r = await fetch(path, { credentials: 'same-origin', headers: {'Content-Type':'application/json', ...opts.headers}, ...opts });
@@ -601,28 +609,24 @@ async function doLogout() {
   location.reload();
 }
 
-function renderLinkedAccountsPanels() {
-  const card = document.getElementById('bank-accounts-card');
-  const strip = document.getElementById('bank-accounts-strip');
-  const freshEl = document.getElementById('bank-sync-freshness');
-  const setupEl = document.getElementById('setup-linked-accounts');
-  if (!linkedAccounts || !linkedAccounts.bank_connected) {
-    if (card) card.style.display = 'none';
-    if (setupEl) setupEl.innerHTML = '';
-    return;
-  }
-  const accounts = linkedAccounts.accounts || [];
-  const noDepository = linkedAccounts.has_depository_account === false;
-  const reconnectBtn = document.getElementById('btn-setup-reconnect');
-  const newBankBtn = document.getElementById('btn-setup-new-bank');
-  if (reconnectBtn) reconnectBtn.style.display = noDepository ? '' : 'none';
-  if (newBankBtn) newBankBtn.style.display = noDepository ? '' : 'none';
-  const freshCls = linkedAccounts.stale ? 'acct-stale' : '';
-  const freshNote = linkedAccounts.stale
-    ? 'Data may be stale — sync to refresh.'
-    : 'Data is up to date.';
-  const head = `<p class="hint ${freshCls}"><strong>${linkedAccounts.stale ? '●' : '○'}</strong> ${esc(linkedAccounts.label || 'Sync status unknown')} — ${freshNote}</p>`;
-  const rowHtml = accounts.map((a) => {
+function accountsGroupedByInstitution(accounts, institutions) {
+  const names = {};
+  (institutions || []).forEach((i) => { names[i.item_id] = i.institution_name || 'Bank'; });
+  const groups = new Map();
+  accounts.forEach((a) => {
+    const key = a.plaid_item_id || 'default';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(a);
+  });
+  return [...groups.entries()].map(([itemId, rows]) => ({
+    itemId,
+    title: names[itemId] || (itemId === 'default' ? 'Connected bank' : 'Bank'),
+    accounts: rows,
+  }));
+}
+
+function renderAccountRows(accounts) {
+  return accounts.map((a) => {
     const mask = a.mask ? ` ···${a.mask}` : '';
     const typeTxt = a.is_credit ? 'Credit card' : (a.subtype || a.type || 'Account');
     const txs = `${a.txs_cached} txns cached`;
@@ -633,17 +637,56 @@ function renderLinkedAccountsPanels() {
     const primary = a.is_checking ? '<span class="tag">Primary balance</span>' : '';
     return `<div class="acct-row"><span class="acct-type">${esc(typeTxt)}</span><strong>${esc(a.name)}${mask}</strong> <span class="hint">${txs}</span> ${primary} ${billChk}</div>`;
   }).join('');
+}
+
+function renderLinkedAccountsPanels() {
+  const card = document.getElementById('bank-accounts-card');
+  const strip = document.getElementById('bank-accounts-strip');
+  const freshEl = document.getElementById('bank-sync-freshness');
+  const setupEl = document.getElementById('setup-linked-accounts');
+  const addBankBtn = document.getElementById('btn-add-bank');
+  const setupAddBank = document.getElementById('btn-setup-add-bank');
+  const connected = linkedAccounts?.bank_connected || bankIsLinked();
+  if (addBankBtn) addBankBtn.style.display = connected ? '' : 'none';
+  if (setupAddBank) setupAddBank.style.display = connected ? '' : 'none';
+  if (!connected) {
+    if (card) card.style.display = 'none';
+    if (setupEl) setupEl.innerHTML = '';
+    return;
+  }
+  const accounts = linkedAccounts?.accounts || [];
+  const institutions = linkedAccounts?.institutions || [];
+  const noDepository = linkedAccounts?.has_depository_account === false;
+  const reconnectBtn = document.getElementById('btn-setup-reconnect');
+  const newBankBtn = document.getElementById('btn-setup-new-bank');
+  if (reconnectBtn) reconnectBtn.style.display = noDepository ? '' : 'none';
+  if (newBankBtn) newBankBtn.style.display = noDepository ? '' : 'none';
+  const freshCls = linkedAccounts.stale ? 'acct-stale' : '';
+  const freshNote = linkedAccounts.stale
+    ? 'Data may be stale — sync to refresh.'
+    : 'Data is up to date.';
+  const multi = linkedAccounts?.multi_bank || (institutions.length > 1);
+  const instNote = multi
+    ? `<p class="hint" style="margin:0 0 8px;">${institutions.length} institutions linked — sync refreshes all. Use <strong>Use for bill list</strong> only on checking.</p>`
+  : `<p class="hint" style="margin:0 0 8px;">Same bank: pick checking + cards together with <strong>Add accounts</strong>. Different bank: <strong>Add another bank</strong> (keeps existing links).</p>`;
+  const head = linkedAccounts
+    ? `<p class="hint ${freshCls}"><strong>${linkedAccounts.stale ? '●' : '○'}</strong> ${esc(linkedAccounts.label || 'Sync status unknown')} — ${freshNote}${multi ? ` · ${institutions.length} banks` : ''}</p>`
+    : '<p class="hint">Connect or sync to load accounts.</p>';
+  const groups = accountsGroupedByInstitution(accounts, institutions);
+  const groupedHtml = groups.length
+    ? groups.map((g) => `<div class="hint" style="margin:8px 0 4px;font-weight:600;">${esc(g.title)}</div>${renderAccountRows(g.accounts)}`).join('')
+    : (accounts.length ? renderAccountRows(accounts) : '');
   if (card) {
-    card.style.display = accounts.length ? '' : 'none';
+    card.style.display = '';
     if (freshEl) freshEl.innerHTML = head;
-    if (strip) strip.innerHTML = accounts.length ? rowHtml : '<p class="hint">No accounts from Plaid yet — sync after connecting.</p>';
+    if (strip) strip.innerHTML = accounts.length ? groupedHtml : '<p class="hint">No accounts from Plaid yet — sync after connecting.</p>';
   }
   const noCkBanner = noDepository && accounts.length
-    ? `<h3 class="banner-warn" style="margin:0 0 10px;padding:10px;border-radius:8px;">No <strong>checking</strong> on this link — only cards are shared. Use <strong>Add checking (same bank)</strong> to open your bank’s account picker (OAuth institutions may require logging in again and selecting checking). If checking is at another bank, use <strong>Link different bank</strong> (replaces this connection).</h3>`
+    ? `<h3 class="banner-warn" style="margin:0 0 10px;padding:10px;border-radius:8px;">No <strong>checking</strong> linked yet. Use <strong>Add checking (same bank)</strong> or <strong>Add another bank</strong> for checking elsewhere. <strong>Link different bank</strong> replaces all links.</h3>`
     : '';
   if (setupEl) {
-    setupEl.innerHTML = accounts.length
-      ? `<div class="note-caption">Connected accounts</div>${head}${noCkBanner}<p class="hint" style="margin:0 0 8px;">One Plaid connection can include <strong>multiple accounts at the same bank</strong> (checking + credit cards). This app stores one bank link; checking at SoFi and cards at another bank cannot both auto-sync unless you use <strong>+ Card</strong> for the other bank's cards. Check <strong>Use for bill list</strong> only on checking.</p>${rowHtml}`
+    setupEl.innerHTML = accounts.length || linkedAccounts
+      ? `<div class="note-caption">Connected accounts</div>${head}${noCkBanner}${instNote}${groupedHtml}`
       : '<p class="hint">After sync, connected accounts will appear here with type and freshness.</p>';
   }
 }
@@ -689,7 +732,7 @@ async function loadState() {
   if (state.project_through) document.getElementById('tgt').value = state.project_through;
   const btnConn = document.getElementById('btn-connect');
   btnConn.style.display = res.plaid_configured ? '' : 'none';
-  if (state.plaid_item_id) {
+  if (bankIsLinked()) {
     document.getElementById('sync-status').textContent = 'Bank connected — Sync to refresh.';
     btnConn.textContent = 'Reconnect bank';
   }
@@ -705,7 +748,7 @@ async function loadState() {
   renderCreditCards();
   renderGoals();
   setDefaultDates();
-  if (state.plaid_item_id) {
+  if (bankIsLinked()) {
     try {
       const tr = await api('/api/transactions/review');
       transactionReview = tr.transactions || [];
@@ -791,13 +834,17 @@ function accountLabelForReview(accountId, serverLabel) {
 function updateWelcomeOverlay() {
   const el = document.getElementById('welcome-overlay');
   if (!el) return;
-  const dismissed = sessionStorage.getItem('cashflow_welcome_seen') === '1';
-  const show = !dismissed && (onboarding?.show_welcome ?? (!state.plaid_item_id && !state.bill_setup_complete));
+  const dismissed = sessionStorage.getItem('cashflow_welcome_seen') === '1' || onboarding?.progress?.welcome_dismissed;
+  const show = onboarding?.show_welcome ?? (!dismissed && !bankIsLinked() && !state.bill_setup_complete);
   el.classList.toggle('open', !!show);
 }
 
-function dismissWelcome() {
+async function dismissWelcome() {
   sessionStorage.setItem('cashflow_welcome_seen', '1');
+  try {
+    const res = await api('/api/onboarding/dismiss-welcome', { method: 'POST' });
+    onboarding = res.onboarding || onboarding;
+  } catch (e) {}
   updateWelcomeOverlay();
 }
 
@@ -810,7 +857,7 @@ function renderOnboardingStepper() {
   const el = document.getElementById('setup-stepper');
   if (!el) return;
   const steps = onboarding?.steps || [
-    { id: 'connect', label: 'Connect bank', done: !!state.plaid_item_id },
+    { id: 'connect', label: 'Connect bank', done: bankIsLinked() },
     { id: 'accounts', label: 'Choose accounts', done: false },
     { id: 'label', label: 'Label payees', done: false },
     { id: 'finish', label: 'Finish setup', done: !!state.bill_setup_complete },
@@ -822,7 +869,7 @@ function renderOnboardingStepper() {
 }
 
 function updateOnboardingToolbar() {
-  const linked = !!state.plaid_item_id;
+  const linked = bankIsLinked();
   const complete = !!state.bill_setup_complete;
   const edit = document.getElementById('btn-edit-bill-list');
   const full = document.getElementById('btn-full-reset');
@@ -834,7 +881,7 @@ function updateOnboardingToolbar() {
 
 function updateSetupOverlay() {
   const el = document.getElementById('setup-overlay');
-  const show = onboarding?.show_setup_overlay ?? (state.plaid_item_id && state.bill_setup_complete === false);
+  const show = onboarding?.show_setup_overlay ?? (bankIsLinked() && state.bill_setup_complete === false);
   el.classList.toggle('open', show);
   renderOnboardingStepper();
   if (show) {
@@ -842,7 +889,7 @@ function updateSetupOverlay() {
     renderSetupTransactions();
     if (
       !setupAutoSyncAttempted
-      && state.plaid_item_id
+      && bankIsLinked()
       && !(transactionReview && transactionReview.length)
     ) {
       setupAutoSyncAttempted = true;
@@ -1232,13 +1279,20 @@ function addGoal() {
 
 async function connectBank(opts = {}) {
   const fromSetup = !!opts.fromSetup;
-  const mode = opts.mode || (state.plaid_item_id ? 'update_accounts' : 'new_institution');
-  if (mode === 'new_institution' && !confirm('This replaces your current bank connection. Your bill labels stay saved but you will reconnect from scratch. Continue?')) {
+  const mode = opts.mode || (bankIsLinked() ? 'update_accounts' : 'new_institution');
+  if (mode === 'add_institution') pendingPlaidLinkMode = 'add_institution';
+  else if (mode === 'new_institution') pendingPlaidLinkMode = bankIsLinked() ? 'new_institution' : 'first_link';
+  else if (mode === 'update_accounts') pendingPlaidLinkMode = 'update_accounts';
+  else pendingPlaidLinkMode = bankIsLinked() ? 'update_accounts' : 'first_link';
+  if (mode === 'new_institution' && bankIsLinked() && !confirm('This replaces ALL bank connections and clears transaction history. Bill labels are cleared. Continue?')) {
+    return;
+  }
+  if (mode === 'add_institution' && !confirm('Add another institution? Existing banks stay linked; history and labels are kept. Continue?')) {
     return;
   }
   const res = await api('/api/plaid/link-token', {
     method: 'POST',
-    body: JSON.stringify({ mode }),
+    body: JSON.stringify({ mode, item_id: opts.item_id || null }),
   });
   linkedAccounts = linkedAccounts || {};
   linkedAccounts.update_mode = res.update_mode;
@@ -1252,8 +1306,18 @@ async function connectBank(opts = {}) {
         updateSetupOverlay();
         return;
       }
-      const ex = await api('/api/plaid/exchange', { method: 'POST', body: JSON.stringify({ public_token }) });
+      const linkMode = pendingPlaidLinkMode === 'update_accounts' ? 'first_link' : pendingPlaidLinkMode;
+      const instName = metadata?.institution?.name || '';
+      const ex = await api('/api/plaid/exchange', {
+        method: 'POST',
+        body: JSON.stringify({
+          public_token,
+          link_mode: linkMode,
+          institution_name: instName,
+        }),
+      });
       if (ex.data) state = ex.data;
+      onboarding = ex.onboarding || onboarding;
       linkedAccounts = ex.linked_accounts || null;
       renderLinkedAccountsPanels();
       const statusEl = document.getElementById('sync-status');

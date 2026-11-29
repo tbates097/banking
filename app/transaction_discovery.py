@@ -16,7 +16,7 @@ from app.account_reconcile import (
     is_linked_credit_card,
 )
 from app.plaid_accounts import has_depository_linked
-from app.models import AppData, Cadence, StreamRecord, StreamRole, TransactionSnapshot
+from app.models import AppData, Cadence, PlaidItemRecord, StreamRecord, StreamRole, TransactionSnapshot
 from app.stream_review import (
     account_display_label,
     merge_stream,
@@ -292,15 +292,24 @@ def _run_transactions_sync_pass(
 
 
 def sync_transactions(
-    client: plaid_api.PlaidApi, access: str, data: AppData
+    client: plaid_api.PlaidApi,
+    access: str,
+    data: AppData,
+    item: PlaidItemRecord | None = None,
 ) -> tuple[AppData, list[str]]:
     warnings: list[str] = []
-    if not data.transaction_cache and data.plaid_transactions_cursor:
+    cursor: str | None = (
+        item.plaid_transactions_cursor if item else data.plaid_transactions_cursor
+    )
+    if not data.transaction_cache and cursor:
         log.info("Clearing Plaid sync cursor because transaction cache is empty")
-        data.plaid_transactions_cursor = None
+        if item:
+            item.plaid_transactions_cursor = None
+        else:
+            data.plaid_transactions_cursor = None
+        cursor = None
 
     by_id = {t.transaction_id: t for t in data.transaction_cache}
-    cursor: str | None = data.plaid_transactions_cursor
     added_total = 0
     last_status: str | None = None
 
@@ -332,11 +341,16 @@ def sync_transactions(
         added_total += n
 
     if cursor:
-        data.plaid_transactions_cursor = cursor
+        if item:
+            item.plaid_transactions_cursor = cursor
+        else:
+            data.plaid_transactions_cursor = cursor
     pruned = _prune_cache(
         list(by_id.values()), data.transactions_lookback_days
     )
     data.transaction_cache = pruned
+    if item:
+        item.last_transactions_sync_status = last_status
     data.last_transactions_sync_status = last_status
     checking_count = len(checking_transactions(data))
 

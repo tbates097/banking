@@ -25,10 +25,14 @@ from app.planner import (
 )
 from app.onboarding import (
     complete_bill_setup,
+    dismiss_welcome,
+    mark_accounts_configured,
     onboarding_status,
+    refresh_onboarding_progress,
     reopen_bill_labels,
     reset_bill_setup,
 )
+from app.plaid_items import bank_linked, ensure_plaid_items, find_item
 from app.transaction_discovery import (
     apply_merchant_patch,
     merchant_review_items,
@@ -63,6 +67,8 @@ class StateBody(BaseModel):
 
 class ExchangeBody(BaseModel):
     public_token: str
+    link_mode: Literal["new_institution", "add_institution", "first_link"] | None = None
+    institution_name: str | None = None
 
 
 class StreamPatch(BaseModel):
@@ -81,7 +87,8 @@ class BillLabelAccountsBody(BaseModel):
 
 
 class LinkTokenBody(BaseModel):
-    mode: Literal["update_accounts", "new_institution"] | None = None
+    mode: Literal["update_accounts", "new_institution", "add_institution"] | None = None
+    item_id: str | None = None
 
 
 @app.get("/")
@@ -192,19 +199,30 @@ def plaid_link_token(request: Request, body: LinkTokenBody | None = None):
     if not get_settings().plaid_configured:
         raise HTTPException(status_code=400, detail="Plaid not configured")
     data = load_app_data_flexible()
+    ensure_plaid_items(data)
     mode = (body.mode if body and body.mode else None) or "update_accounts"
     access: str | None = None
-    if mode != "new_institution" and data.plaid_access_token_enc:
-        plain = decrypt_token(data.plaid_access_token_enc)
-        if plain:
-            access = plain
+    if mode == "update_accounts" and bank_linked(data):
+        item_id = body.item_id if body else None
+        item = find_item(data, item_id) if item_id else None
+        if not item and data.plaid_items:
+            item = data.plaid_items[0]
+        if item:
+            plain = decrypt_token(item.access_token_enc)
+            if plain:
+                access = plain
+        if not access and data.plaid_access_token_enc:
+            plain = decrypt_token(data.plaid_access_token_enc)
+            if plain:
+                access = plain
     if mode == "update_accounts" and not access:
         mode = "new_institution"
+    link_mode = "update_accounts" if mode == "update_accounts" and access else "new_institution"
     return {
         "link_token": create_link_token(
-            access_token=access, link_mode=mode
+            access_token=access, link_mode=link_mode
         ),
-        "update_mode": mode == "update_accounts",
+        "update_mode": link_mode == "update_accounts",
         "link_mode": mode,
     }
 
@@ -214,10 +232,23 @@ def plaid_exchange(body: ExchangeBody, request: Request):
     _auth(request)
     access, item_id = exchange_public_token(body.public_token)
     data = load_app_data_flexible()
-    data = store_token(data, access, item_id)
-    data.bill_setup_complete = False
-    data.plaid_transactions_cursor = None
-    data.transaction_cache = []
+    ensure_plaid_items(data)
+    link_mode = body.link_mode or ("first_link" if not bank_linked(data) else "new_institution")
+    inst = (body.institution_name or "").strip()
+    replace = link_mode != "add_institution"
+    data = store_token(
+        data, access, item_id, institution_name=inst, replace=replace
+    )
+    data.onboarding_progress.bank_linked = True
+    if link_mode == "add_institution":
+        pass
+    else:
+        data.bill_setup_complete = False
+        data.onboarding_progress.setup_complete = False
+        from app.plaid_items import clear_item_cursors
+
+        clear_item_cursors(data)
+        data.transaction_cache = []
     sync_error: str | None = None
     sync_warnings: list[str] = []
     try:
@@ -226,13 +257,17 @@ def plaid_exchange(body: ExchangeBody, request: Request):
         sync_warnings = list(result.warnings)
     except Exception as e:
         sync_error = str(e)
+    refresh_onboarding_progress(data)
     save_app_data_flexible(data)
     payload: dict[str, Any] = {
         "ok": True,
         "item_id": item_id,
-        "bill_setup_complete": False,
+        "link_mode": link_mode,
+        "bill_setup_complete": data.bill_setup_complete,
         "data": data.model_dump(mode="json"),
         "sync_ok": sync_error is None,
+        "onboarding": onboarding_status(data),
+        "linked_accounts": linked_accounts_payload(data),
     }
     if sync_error:
         payload["sync_error"] = sync_error
@@ -285,7 +320,10 @@ def plaid_sync(request: Request):
 def plaid_connection(request: Request):
     _auth(request)
     data = load_app_data_flexible()
-    return linked_accounts_payload(data)
+    return {
+        **linked_accounts_payload(data),
+        "onboarding": onboarding_status(data),
+    }
 
 
 @app.patch("/api/plaid/bill-accounts")
@@ -301,6 +339,8 @@ def patch_bill_label_accounts(body: BillLabelAccountsBody, request: Request):
         and a.type == "depository"
         and a.account_id not in cc
     ]
+    data = mark_accounts_configured(data)
+    refresh_onboarding_progress(data)
     save_app_data_flexible(data)
     return {
         "ok": True,
@@ -308,6 +348,7 @@ def patch_bill_label_accounts(body: BillLabelAccountsBody, request: Request):
         "linked_accounts": linked_accounts_payload(data),
         "transaction_review": transaction_review_items(data),
         "review_diagnostics": review_diagnostics(data),
+        "onboarding": onboarding_status(data),
     }
 
 
@@ -348,6 +389,15 @@ def onboarding_status_route(request: Request):
     _auth(request)
     data = load_app_data_flexible()
     return onboarding_status(data)
+
+
+@app.post("/api/onboarding/dismiss-welcome")
+def onboarding_dismiss_welcome(request: Request):
+    _auth(request)
+    data = load_app_data_flexible()
+    data = dismiss_welcome(data)
+    save_app_data_flexible(data)
+    return {"ok": True, "onboarding": onboarding_status(data)}
 
 
 @app.post("/api/onboarding/reopen-labels")

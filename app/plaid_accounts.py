@@ -6,11 +6,17 @@ from typing import Any
 
 from app.credit_cards import is_credit_account
 from app.models import AppData, PlaidLinkedAccount
+from app.plaid_items import bank_linked, ensure_plaid_items, institution_rows
 
 
 def refresh_plaid_linked_accounts(
-    data: AppData, balance_accounts: list[dict[str, Any]]
+    data: AppData,
+    balance_accounts: list[dict[str, Any]],
+    *,
+    plaid_item_id: str | None = None,
+    account_item_map: dict[str, str] | None = None,
 ) -> None:
+    old_by_id = {a.account_id: a for a in data.plaid_linked_accounts}
     tx_counts = Counter(
         t.account_id for t in data.transaction_cache if t.account_id
     )
@@ -23,6 +29,7 @@ def refresh_plaid_linked_accounts(
         if not aid:
             continue
         seen.add(aid)
+        prev = old_by_id.get(aid)
         rows.append(
             PlaidLinkedAccount(
                 account_id=aid,
@@ -31,12 +38,18 @@ def refresh_plaid_linked_accounts(
                 type=(acct.get("type") or "").lower(),
                 subtype=(acct.get("subtype") or "").lower() or None,
                 txs_cached=tx_counts.get(aid, 0),
+                plaid_item_id=(
+                    (account_item_map or {}).get(aid)
+                    or plaid_item_id
+                    or (prev.plaid_item_id if prev else None)
+                ),
             )
         )
 
     for aid, count in tx_counts.items():
         if aid in seen:
             continue
+        prev = old_by_id.get(aid)
         rows.append(
             PlaidLinkedAccount(
                 account_id=aid,
@@ -45,6 +58,7 @@ def refresh_plaid_linked_accounts(
                 type=data.plaid_account_types.get(aid, ""),
                 subtype=None,
                 txs_cached=count,
+                plaid_item_id=prev.plaid_item_id if prev else plaid_item_id,
             )
         )
 
@@ -182,11 +196,12 @@ def sync_freshness(data: AppData) -> dict[str, Any]:
         "label": label,
         "last_plaid_sync_at": data.last_plaid_sync_at,
         "last_transactions_sync_status": data.last_transactions_sync_status,
-        "bank_connected": bool(data.plaid_access_token_enc),
+        "bank_connected": bank_linked(data),
     }
 
 
 def linked_accounts_payload(data: AppData) -> dict[str, Any]:
+    ensure_plaid_items(data)
     checking = data.checking_account_id
     accounts = []
     cc_ids = {c.account_id for c in data.credit_cards if c.account_id}
@@ -213,13 +228,24 @@ def linked_accounts_payload(data: AppData) -> dict[str, Any]:
                 "is_checking": acct.account_id == checking,
                 "bill_label_enabled": acct.account_id
                 in (data.bill_label_account_ids or []),
+                "plaid_item_id": acct.plaid_item_id,
             }
         )
     fresh = sync_freshness(data)
+    institutions = institution_rows(data)
     return {
         **fresh,
         "accounts": accounts,
         "checking_account_id": checking,
         "bill_label_account_ids": list(data.bill_label_account_ids or []),
         "has_depository_account": has_depository_linked(data),
+        "institutions": institutions,
+        "multi_bank": len(data.plaid_items) > 1,
+        "item_count": len(data.plaid_items),
+        "link_actions": {
+            "update_accounts": bank_linked(data),
+            "add_institution": True,
+            "replace_institution": bank_linked(data),
+        },
+        "hub_version": 2,
     }

@@ -58,6 +58,17 @@ def test_onboarding_status_welcome_when_no_bank():
     st = onboarding_status(AppData())
     assert st["show_welcome"] is True
     assert st["current_step"] == "connect"
+    assert st["progress"]["bank_linked"] is False
+
+
+def test_dismiss_welcome_persists():
+    from app.onboarding import dismiss_welcome
+
+    data = AppData()
+    dismiss_welcome(data)
+    st = onboarding_status(data)
+    assert st["show_welcome"] is False
+    assert data.onboarding_progress.welcome_dismissed is True
 
 
 def test_reset_clears_merchant_roles():

@@ -85,6 +85,9 @@ def load_app_data() -> AppData:
 def normalize_app_data(data: AppData) -> AppData:
     if data.transactions_lookback_days < 365:
         data.transactions_lookback_days = 365
+    from app.plaid_items import ensure_plaid_items
+
+    ensure_plaid_items(data)
     from app.account_reconcile import heal_plaid_account_types, is_linked_credit_card
 
     heal_plaid_account_types(data)
