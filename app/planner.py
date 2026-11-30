@@ -102,16 +102,97 @@ def count_suggested_in_plan(streams: list[StreamRecord]) -> int:
     return n
 
 
+@dataclass
+class _PlanWindowSpec:
+    w_start: date
+    w_end: date
+    lookahead_end: date
+    kind: Literal["pre_payday", "pay_period", "tail"]
+    payday_anchor: date | None = None
+    next_payday: date | None = None
+
+
+def plan_window_specs(
+    today: date,
+    payday_dates: list[date],
+    tgt: date,
+) -> list[_PlanWindowSpec]:
+    specs: list[_PlanWindowSpec] = []
+    if not payday_dates:
+        specs.append(
+            _PlanWindowSpec(
+                w_start=today,
+                w_end=tgt,
+                lookahead_end=tgt,
+                kind="tail",
+            )
+        )
+        return specs
+
+    paydays_in_plan = [p for p in payday_dates if p <= tgt]
+    if not paydays_in_plan:
+        paydays_in_plan = [payday_dates[0]]
+
+    first_pc = paydays_in_plan[0]
+    if first_pc > today:
+        specs.append(
+            _PlanWindowSpec(
+                w_start=today,
+                w_end=add_days(first_pc, -1),
+                lookahead_end=first_pc,
+                kind="pre_payday",
+                payday_anchor=first_pc,
+            )
+        )
+
+    for i, pc in enumerate(paydays_in_plan):
+        next_pc = (
+            paydays_in_plan[i + 1]
+            if i + 1 < len(paydays_in_plan)
+            else add_days(pc, 14)
+        )
+        period_start = add_days(pc, 1)
+        period_end = add_days(next_pc, -1)
+        if period_start > tgt:
+            continue
+        period_end = min(period_end, tgt)
+        if period_end < period_start:
+            continue
+        specs.append(
+            _PlanWindowSpec(
+                w_start=period_start,
+                w_end=period_end,
+                lookahead_end=next_pc,
+                kind="pay_period",
+                payday_anchor=pc,
+                next_payday=next_pc,
+            )
+        )
+
+    if not specs:
+        specs.append(
+            _PlanWindowSpec(
+                w_start=today,
+                w_end=tgt,
+                lookahead_end=tgt,
+                kind="tail",
+            )
+        )
+    return specs
+
+
 def project_through_after_next_payday(
     income: IncomeConfig, today: date | None = None
 ) -> date:
+    """Default plan horizon: last day of the first full pay period (day before second payday)."""
     today = today or date.today()
     if not income.paycheck_next:
         return add_days(today, 15)
     pc = parse_date(income.paycheck_next)
     while pc < today:
         pc = add_days(pc, 14)
-    return add_days(pc, 1)
+    second_pc = add_days(pc, 14)
+    return add_days(second_pc, -1)
 
 
 def plan_input_from_app(data: AppData) -> PlanInput:
@@ -528,17 +609,7 @@ def compute_plan(inp: PlanInput) -> dict[str, Any]:
             }
         )
 
-    w_bounds: list[date] = [today, *[
-        d for d in payday_dates if d <= tgt
-    ], tgt]
-    seen: set[int] = set()
-    unique_bounds: list[date] = []
-    for d in sorted(w_bounds):
-        k = d.toordinal()
-        if k in seen:
-            continue
-        seen.add(k)
-        unique_bounds.append(d)
+    window_specs = plan_window_specs(today, payday_dates, tgt)
 
     tgt_events = build_events(
         today,
@@ -569,14 +640,10 @@ def compute_plan(inp: PlanInput) -> dict[str, Any]:
 
     windows: list[dict[str, Any]] = []
     win_open = inp.balance
-    for i in range(len(unique_bounds) - 1):
-        w_start = unique_bounds[i]
-        w_end = unique_bounds[i + 1]
-        is_last = i == len(unique_bounds) - 2
-        lookahead_end = next(
-            (d for d in payday_dates if d > w_end),
-            add_days(w_end, 14),
-        )
+    for i, spec in enumerate(window_specs):
+        w_start = spec.w_start
+        w_end = spec.w_end
+        lookahead_end = spec.lookahead_end
         la_events = build_events(
             w_start,
             lookahead_end,
@@ -619,15 +686,16 @@ def compute_plan(inp: PlanInput) -> dict[str, Any]:
         for e in window_events:
             w_end_bal += e.amt
 
-        if i == 0:
-            lbl = (
-                f"Today – {fmt_short(add_days(w_end, -1))}"
-                if w_end > today
-                else "Today"
-            )
+        if spec.kind == "pre_payday" and spec.payday_anchor:
+            lbl = f"Before {fmt_short(spec.payday_anchor)} paycheck"
+            if w_end >= today:
+                lbl = f"Today – {fmt_short(w_end)}"
+        elif spec.kind == "pay_period" and spec.next_payday:
+            lbl = f"{fmt_short(w_start)} – {fmt_short(w_end)}"
+        elif w_end > today:
+            lbl = f"Today – {fmt_short(w_end)}"
         else:
-            end_lbl = w_end if is_last else add_days(w_end, -1)
-            lbl = f"{fmt_short(w_start)} – {fmt_short(end_lbl)}"
+            lbl = f"{fmt_short(w_start)} – {fmt_short(w_end)}"
 
         note = None
         if la_min < inp.buffer:
@@ -659,8 +727,11 @@ def compute_plan(inp: PlanInput) -> dict[str, Any]:
             {
                 "label": lbl,
                 "window_start": w_start.isoformat(),
-                "is_payday": i > 0
-                and any(d == w_start for d in payday_dates),
+                "window_end": w_end.isoformat(),
+                "next_payday": (
+                    spec.next_payday.isoformat() if spec.next_payday else None
+                ),
+                "is_payday": spec.kind == "pay_period",
                 "safe_to_spend": round(safe, 2),
                 "discretionary_for_cards": round(discretionary, 2),
                 "opening": round(win_open, 2),
@@ -673,7 +744,21 @@ def compute_plan(inp: PlanInput) -> dict[str, Any]:
                 "card_suggestions": card_suggestions,
             }
         )
-        win_open = w_end_bal
+        if spec.kind == "pre_payday" and spec.payday_anchor:
+            roll = win_open
+            for e in build_events(
+                today,
+                spec.payday_anchor,
+                inp.income,
+                inp.manual_bills,
+                streams,
+                inp.cc_payments,
+                savings_events,
+            ):
+                roll += e.amt
+            win_open = roll
+        else:
+            win_open = w_end_bal
 
     summary: dict[str, Any] = {
         "end_balance": round(end_bal, 2),

@@ -149,6 +149,12 @@
   }
   input:focus, select:focus { border-color: var(--mute); }
   input[type=number] { width: 100px; }
+  input[type=number].note-big {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
   input[type=text] { flex: 1; min-width: 60px; }
   input[type=date] { width: 140px; }
   input[type=checkbox] { width: auto; height: auto; accent-color: var(--accent); }
@@ -157,7 +163,14 @@
   .income-line:last-child { margin-bottom: 0; }
   .income-label { font-size: 10px; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 4px; }
   .income-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .income-amt { font-size: 1.25rem; font-weight: 700; width: 110px; }
+  .income-amt {
+    font-size: 1.25rem;
+    font-weight: 700;
+    min-width: 7rem;
+    width: 100%;
+    max-width: 10rem;
+    box-sizing: border-box;
+  }
   .stamp { font-size: 11px; color: var(--dim); }
 
   .bill-row, .pay-row, .card-row, .tl-note {
@@ -426,7 +439,7 @@
   <header class="topbar">
     <div>
       <div class="wordmark">CashFlow</div>
-      <p class="subtle">Safe-to-spend uses lookahead through the next pay period. Confirm bank streams before they affect projections.</p>
+      <p class="subtle">Safe-to-spend keeps you above your buffer through each payday window. Confirm bank streams before they affect projections.</p>
     </div>
     <button class="btn btn-icon" onclick="doLogout()" title="Log out">⎋</button>
   </header>
@@ -792,8 +805,10 @@ function setDefaultDates() {
     if (pcStr) {
       const pc = new Date(pcStr + 'T00:00:00');
       while (pc <= t) pc.setDate(pc.getDate() + 14);
-      const aft = new Date(pc); aft.setDate(pc.getDate() + 1);
-      document.getElementById('tgt').value = aft.toISOString().slice(0,10);
+      const secondPc = new Date(pc);
+      secondPc.setDate(secondPc.getDate() + 14);
+      secondPc.setDate(secondPc.getDate() - 1);
+      document.getElementById('tgt').value = secondPc.toISOString().slice(0, 10);
     } else {
       const tgt = new Date(t); tgt.setDate(t.getDate() + 60);
       document.getElementById('tgt').value = tgt.toISOString().slice(0,10);
@@ -1423,6 +1438,7 @@ function renderPlan(res) {
         <span class="good">${f(w.safe_to_spend)} safe</span>
       </div>
       <div class="hint">Opening ${f(w.opening)} · bills ${f(w.bills)} · CC ${f(w.cc)} · savings ${f(w.savings)} · lookahead min ${f(w.lookahead_min)}</div>
+      ${w.next_payday ? `<div class="hint">Next paycheck ${ds(w.next_payday)}</div>` : ''}
       ${w.note ? `<div class="hint" style="margin-top:6px;">${esc(w.note.text)}</div>` : ''}
       ${(w.card_suggestions||[]).length ? `
         <div class="hint" style="margin-top:8px;"><strong>Suggested card payments</strong> (${f(w.discretionary_for_cards)} headroom)</div>

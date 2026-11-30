@@ -212,8 +212,25 @@ def test_project_through_after_next_payday():
         paycheck_next=pc.isoformat(),
     )
     horizon = project_through_after_next_payday(inc, today)
-    assert horizon > pc
-    assert (horizon - pc).days == 1
+    second_pc = pc + timedelta(days=14)
+    assert horizon == second_pc - timedelta(days=1)
+
+
+def test_pay_period_window_labels():
+    from app.planner import plan_window_specs
+
+    today = date(2025, 11, 30)
+    p1 = date(2025, 12, 2)
+    p2 = date(2025, 12, 16)
+    tgt = date(2025, 12, 15)
+    specs = plan_window_specs(today, [p1, p2], tgt)
+    assert specs[0].kind == "pre_payday"
+    assert specs[0].w_end == date(2025, 12, 1)
+    assert specs[0].lookahead_end == p1
+    assert specs[1].kind == "pay_period"
+    assert specs[1].w_start == date(2025, 12, 3)
+    assert specs[1].w_end == date(2025, 12, 15)
+    assert specs[1].lookahead_end == p2
 
 
 def test_suggested_bill_in_events():
