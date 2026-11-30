@@ -233,6 +233,39 @@ def test_pay_period_window_labels():
     assert specs[1].lookahead_end == p2
 
 
+def test_through_dec17_merges_stub_pay_period():
+    from app.planner import compute_plan, plan_window_specs
+    from app.models import PlanInput
+
+    today = date.today()
+    p1 = today + timedelta(days=2)
+    p2 = p1 + timedelta(days=14)
+    p3 = p2 + timedelta(days=14)
+    tgt = p2 + timedelta(days=1)
+    specs = plan_window_specs(today, [p1, p2, p3], tgt)
+    assert len(specs) == 2
+    assert specs[1].w_start == p1 + timedelta(days=1)
+    assert specs[1].w_end == tgt
+    assert specs[1].lookahead_end == p3
+
+    inp = PlanInput(
+        balance=1254.28,
+        buffer=500,
+        income=IncomeConfig(
+            paycheck_amount=1894.1,
+            paycheck_next=p1.isoformat(),
+        ),
+        manual_bills=[],
+        cc_payments=[],
+        streams=[],
+        goals=[],
+        project_through=tgt.isoformat(),
+    )
+    out = compute_plan(inp)
+    assert len(out["windows"]) == 2
+    assert str(tgt.day) in out["windows"][1]["label"]
+
+
 def test_suggested_bill_in_events():
     today = date.today()
     through = today + timedelta(days=45)

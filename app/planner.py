@@ -158,6 +158,18 @@ def plan_window_specs(
         period_end = min(period_end, tgt)
         if period_end < period_start:
             continue
+        stub_days = (period_end - period_start).days + 1
+        if (
+            specs
+            and specs[-1].kind == "pay_period"
+            and stub_days <= 2
+            and period_end == tgt
+        ):
+            prev = specs[-1]
+            prev.w_end = period_end
+            prev.lookahead_end = next_pc
+            prev.next_payday = next_pc
+            continue
         specs.append(
             _PlanWindowSpec(
                 w_start=period_start,
@@ -169,6 +181,8 @@ def plan_window_specs(
             )
         )
 
+    specs = _extend_last_period_through(tgt, paydays_in_plan, specs)
+
     if not specs:
         specs.append(
             _PlanWindowSpec(
@@ -178,6 +192,27 @@ def plan_window_specs(
                 kind="tail",
             )
         )
+    return specs
+
+
+def _extend_last_period_through(
+    tgt: date,
+    paydays_in_plan: list[date],
+    specs: list[_PlanWindowSpec],
+) -> list[_PlanWindowSpec]:
+    """When Through lands on/after a payday inside the gap, extend prior period to tgt."""
+    if not specs or specs[-1].kind != "pay_period":
+        return specs
+    last = specs[-1]
+    if last.w_end >= tgt:
+        return specs
+    for p in paydays_in_plan:
+        if last.w_end < p <= tgt and add_days(p, 1) > tgt:
+            last.w_end = tgt
+            nxt = add_days(p, 14)
+            last.lookahead_end = nxt
+            last.next_payday = nxt
+            break
     return specs
 
 
