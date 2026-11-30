@@ -368,6 +368,8 @@
     max-height: none;
   }
   .setup-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .note-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .note-head .note-caption { margin-bottom: 0; }
   #setup-tx-list { max-height: 55vh; overflow-y: auto; }
   .login-note { width: min(340px, 92vw); text-align: center; }
   .login-note input { width: 100%; margin: 12px 0; height: 40px; }
@@ -456,10 +458,6 @@
     <button class="btn" id="btn-connect" onclick="connectBank()">Connect bank</button>
     <button class="btn" onclick="syncBank()">Sync</button>
     <button class="btn" id="btn-review-pill" onclick="openReview()"><span id="review-count">0</span> review</button>
-    <button class="btn" onclick="addManualBill()">+ Bill</button>
-    <button class="btn" onclick="addGoal()">+ Goal</button>
-    <button class="btn" onclick="addManualCard()">+ Card</button>
-    <button class="btn" onclick="addCC()">+ Payment</button>
     <button class="btn" id="btn-edit-bill-list" onclick="editBillLabels()" style="display:none;">Edit bill list</button>
     <button class="btn" id="btn-full-reset" onclick="fullResetBillSetup()" style="display:none;" title="Clears labels and transaction cache">Full reset history</button>
     <span id="sync-status"></span>
@@ -514,23 +512,35 @@
     </article>
 
     <article class="note span-2" id="bills-card">
-      <div class="note-caption">Bills</div>
+      <div class="note-head">
+        <div class="note-caption">Bills</div>
+        <button class="btn btn-sm" type="button" onclick="addManualBill()">+ Bill</button>
+      </div>
       <label class="audit-toggle"><input type="checkbox" id="show-all-streams" onchange="renderBillsUi()"> Show all synced streams (audit)</label>
       <div id="bills-list"></div>
     </article>
 
     <article class="note" id="goals-card">
-      <div class="note-caption">Goals</div>
+      <div class="note-head">
+        <div class="note-caption">Goals</div>
+        <button class="btn btn-sm" type="button" onclick="addGoal()">+ Goal</button>
+      </div>
       <div id="goals-list"></div>
     </article>
 
     <article class="note span-2" id="cards-card">
-      <div class="note-caption">Credit cards</div>
+      <div class="note-head">
+        <div class="note-caption">Credit cards</div>
+        <button class="btn btn-sm" type="button" onclick="addManualCard()">+ Card</button>
+      </div>
       <div id="credit-cards-list"></div>
     </article>
 
     <article class="note span-2">
-      <div class="note-caption">Planned card payments</div>
+      <div class="note-head">
+        <div class="note-caption">Planned card payments</div>
+        <button class="btn btn-sm" type="button" onclick="addCC()">+ Payment</button>
+      </div>
       <p class="hint" style="margin-top:0;margin-bottom:8px;">Committed from checking — reduces balance and safe-to-spend.</p>
       <div id="cc-list"></div>
     </article>
