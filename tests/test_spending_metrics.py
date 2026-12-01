@@ -5,6 +5,7 @@ from app.spending_metrics import (
     apply_spending_merchant_patch,
     enriched_spending_rows,
     spending_metrics_payload,
+    spending_table_items,
     suggest_spending_category,
 )
 from app.stream_review import normalize_merchant
@@ -96,3 +97,43 @@ def test_merchant_category_override():
     assert len(rows) == 1
     assert rows[0]["category_id"] == "groceries"
     assert rows[0]["needs_category_review"] is False
+
+
+def test_payload_lookback_and_table_month_filter():
+    today = date.today()
+    d = today.replace(day=8)
+    data = AppData(
+        credit_cards=[CreditCardAccount(account_id="cc1", name="Card", pay_priority=0)],
+        transactions_lookback_days=730,
+    )
+    data.transaction_cache = [
+        _tx("a", d, 10, "cc1", "A"),
+        _tx("b", (d.replace(day=1) - timedelta(days=40)), 20, "cc1", "B"),
+    ]
+    mk = d.strftime("%Y-%m")
+    payload = spending_metrics_payload(data, table_month=mk)
+    assert payload["lookback_days"] == 730
+    assert payload["earliest_month"] is not None
+    assert all(t["month"] == mk for t in payload["transactions"])
+    assert len(spending_table_items(data, month=mk)) == 1
+
+
+def test_category_patch_updates_month_rollup():
+    today = date.today().replace(day=10)
+    data = AppData(
+        credit_cards=[CreditCardAccount(account_id="cc1", name="Card", pay_priority=0)],
+    )
+    data.transaction_cache = [
+        _tx("1", today, 50, "cc1", "Cafe X", pfc_primary="GENERAL_MERCHANDISE"),
+    ]
+    norm = normalize_merchant("Cafe X")
+    data = apply_spending_merchant_patch(data, norm, "food_and_drink")
+    payload = spending_metrics_payload(data, include_transactions=False)
+    mk = today.strftime("%Y-%m")
+    row = next(m for m in payload["months"] if m["month"] == mk)
+    food = next(c for c in row["by_category"] if c["category_id"] == "food_and_drink")
+    assert food["amount"] == 50
+
+
+def test_models_default_lookback_730():
+    assert AppData().transactions_lookback_days == 730

@@ -150,7 +150,7 @@ class AppData(BaseModel):
     checking_account_mask: str | None = None
     project_through: str | None = None
     plaid_transactions_cursor: str | None = None
-    transactions_lookback_days: int = 365
+    transactions_lookback_days: int = 730
     merchant_roles: dict[str, StreamRole] = Field(default_factory=dict)
     merchant_spending_categories: dict[str, str] = Field(default_factory=dict)
     bill_setup_complete: bool = False

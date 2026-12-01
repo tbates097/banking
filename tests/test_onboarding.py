@@ -28,7 +28,7 @@ def test_heuristics_off_during_setup():
 
 
 def test_setup_window_uses_lookback():
-    data = AppData(bill_setup_complete=False, transactions_lookback_days=365)
+    data = AppData(bill_setup_complete=False, transactions_lookback_days=730)
     start, end = transaction_review_window(data)
     assert (end - start).days >= 360
 

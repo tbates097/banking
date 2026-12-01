@@ -214,7 +214,36 @@ def enriched_spending_rows(data: AppData) -> list[dict[str, Any]]:
     return rows
 
 
-def spending_metrics_payload(data: AppData) -> dict[str, Any]:
+def spending_table_items(
+    data: AppData,
+    month: str | None = None,
+    account_id: str | None = None,
+    limit: int = 500,
+) -> list[dict[str, Any]]:
+    cutoff = date.today() - timedelta(days=data.transactions_lookback_days)
+    out: list[dict[str, Any]] = []
+    for r in enriched_spending_rows(data):
+        pd = parse_plaid_date(r["date"])
+        if not pd or pd < cutoff:
+            continue
+        if month and r.get("month") != month:
+            continue
+        if account_id and r.get("account_id") != account_id:
+            continue
+        if account_id == "checking" and r.get("source") != "checking":
+            continue
+        out.append(r)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def spending_metrics_payload(
+    data: AppData,
+    table_month: str | None = None,
+    table_account_id: str | None = None,
+    include_transactions: bool = True,
+) -> dict[str, Any]:
     rows = enriched_spending_rows(data)
     cc_ids = credit_card_account_ids(data)
     labels = card_account_labels(data)
@@ -241,8 +270,11 @@ def spending_metrics_payload(data: AppData) -> dict[str, Any]:
         if r["source"] == "checking":
             by_month_checking[mk] += amt
 
+    months_chrono = sorted(months_set)
     months = sorted(months_set, reverse=True)
     current_month = date.today().strftime("%Y-%m")
+    earliest_month = months_chrono[0] if months_chrono else None
+    latest_month = months_chrono[-1] if months_chrono else None
 
     cards_meta = [
         {"account_id": c.account_id, "label": labels.get(c.account_id, c.name)}
@@ -283,7 +315,8 @@ def spending_metrics_payload(data: AppData) -> dict[str, Any]:
         for cid in cc_ids
     }
 
-    return {
+    tx_month = table_month or current_month
+    payload: dict[str, Any] = {
         "current_month": current_month,
         "current_month_aggregate": cur_agg,
         "current_month_by_card": cur_by_card,
@@ -293,13 +326,22 @@ def spending_metrics_payload(data: AppData) -> dict[str, Any]:
             {"id": k, "label": v} for k, v in CATEGORY_LABELS.items()
         ],
         "transaction_count": len(rows),
-        "unreviewed_merchants": spending_review_count(data),
+        "lookback_days": data.transactions_lookback_days,
+        "earliest_month": earliest_month,
+        "latest_month": latest_month,
     }
+    if include_transactions:
+        payload["transactions"] = spending_table_items(
+            data,
+            month=tx_month,
+            account_id=table_account_id,
+        )
+    return payload
 
 
 def spending_review_items(data: AppData) -> list[dict[str, Any]]:
     groups: dict[str, dict[str, Any]] = {}
-    cutoff = date.today() - timedelta(days=min(data.transactions_lookback_days, 180))
+    cutoff = date.today() - timedelta(days=data.transactions_lookback_days)
     for r in enriched_spending_rows(data):
         if not r["needs_category_review"]:
             continue

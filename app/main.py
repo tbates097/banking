@@ -5,7 +5,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -495,10 +495,18 @@ def patch_merchant(norm: str, body: MerchantPatch, request: Request):
 
 
 @app.get("/api/spending/metrics")
-def get_spending_metrics(request: Request):
+def get_spending_metrics(
+    request: Request,
+    month: str | None = Query(None),
+    account_id: str | None = Query(None),
+):
     _auth(request)
     data = load_app_data_flexible()
-    return spending_metrics_payload(data)
+    return spending_metrics_payload(
+        data,
+        table_month=month,
+        table_account_id=account_id,
+    )
 
 
 @app.get("/api/spending/review")
@@ -525,8 +533,6 @@ def patch_spending_merchant(norm: str, body: SpendingCategoryPatch, request: Req
         "ok": True,
         "data": data.model_dump(mode="json"),
         "metrics": spending_metrics_payload(data),
-        "merchants": spending_review_items(data),
-        "unreviewed_count": spending_review_count(data),
     }
 
 

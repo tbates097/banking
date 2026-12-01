@@ -83,8 +83,14 @@ def load_app_data() -> AppData:
 
 
 def normalize_app_data(data: AppData) -> AppData:
-    if data.transactions_lookback_days < 365:
-        data.transactions_lookback_days = 365
+    if data.transactions_lookback_days < 730:
+        if data.plaid_transactions_cursor or any(
+            item.plaid_transactions_cursor for item in data.plaid_items
+        ):
+            data.plaid_transactions_cursor = None
+            for item in data.plaid_items:
+                item.plaid_transactions_cursor = None
+        data.transactions_lookback_days = 730
     from app.plaid_items import ensure_plaid_items
 
     ensure_plaid_items(data)

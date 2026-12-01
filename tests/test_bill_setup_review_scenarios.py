@@ -48,8 +48,8 @@ def _large_cache(
 def _apply_load_normalization(data: AppData) -> AppData:
     """Same rules as app.store.normalize_app_data (without DB/crypto imports)."""
     data = data.model_copy(deep=True)
-    if data.transactions_lookback_days < 365:
-        data.transactions_lookback_days = 365
+    if data.transactions_lookback_days < 730:
+        data.transactions_lookback_days = 730
     heal_plaid_account_types(data)
     if data.transaction_import_account_ids:
         data.transaction_import_account_ids = [

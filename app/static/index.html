@@ -51,6 +51,16 @@
   .cat-bar-row { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; }
   .cat-bar-track { flex: 1; height: 6px; background: var(--raise); border-radius: 3px; overflow: hidden; }
   .cat-bar-fill { height: 100%; background: var(--good); opacity: 0.7; }
+  .metrics-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; font-size: 12px; }
+  .metrics-controls label { color: var(--dim); display: flex; align-items: center; gap: 6px; }
+  .chart-monthly { display: flex; align-items: flex-end; gap: 4px; height: 140px; margin-top: 10px; overflow-x: auto; padding-bottom: 4px; }
+  .chart-monthly-col { flex: 0 0 auto; width: 28px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .chart-monthly-bar { width: 100%; min-height: 2px; background: var(--good); border-radius: 2px 2px 0 0; opacity: 0.85; }
+  .chart-monthly-lbl { font-size: 9px; color: var(--dim); writing-mode: vertical-rl; transform: rotate(180deg); max-height: 48px; }
+  .chart-legend { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; font-size: 11px; color: var(--mute); }
+  .chart-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; }
+  .metrics-table-wrap { max-height: 420px; overflow: auto; margin-top: 8px; }
+  .metrics-table select { width: 100%; min-width: 120px; font-size: 11px; height: 28px; }
 
   .topbar {
     display: flex;
@@ -581,30 +591,39 @@
   </div>
 
   <div id="tab-metrics" class="tab-panel">
-    <div class="pills" style="margin-bottom:12px;">
+    <div class="pills" style="margin-bottom:8px;">
       <button class="btn" onclick="syncBank()">Sync</button>
       <span id="metrics-status" class="hint"></span>
     </div>
+    <div class="metrics-controls">
+      <label>Month <select id="metrics-month-pick" onchange="onMetricsFilterChange()"></select></label>
+      <label>Account <select id="metrics-account-pick" onchange="onMetricsFilterChange()"></select></label>
+      <label><input type="checkbox" id="metrics-show-table" onchange="toggleMetricsTable()"> Show data table</label>
+    </div>
     <article class="note span-2" style="margin-bottom:12px;">
-      <div class="note-caption">This month — all spend</div>
+      <div class="note-caption">Month to date — all spend</div>
       <div id="metrics-headline" class="metrics-headline">
         <p class="hint">Loading…</p>
       </div>
-      <p class="hint" id="metrics-scope-hint" style="margin:0;">Card purchases plus discretionary checking (bills and card payments excluded).</p>
+      <p class="hint" id="metrics-scope-hint" style="margin:0;">Card purchases plus discretionary checking (bills and card payments excluded). History up to 24 months — run <strong>Sync</strong> after an update to backfill.</p>
     </article>
     <article class="note span-2" style="margin-bottom:12px;">
-      <div class="note-caption">Monthly by card</div>
-      <div id="metrics-monthly-wrap"></div>
+      <div class="note-caption">Monthly spend</div>
+      <div id="metrics-monthly-chart"></div>
+      <div id="metrics-card-chart"></div>
     </article>
-    <article class="note" style="margin-bottom:12px;">
-      <div class="note-caption">Categories (current month)</div>
+    <article class="note span-2" style="margin-bottom:12px;">
+      <div class="note-caption">Spend by category</div>
       <div id="metrics-categories-wrap"></div>
     </article>
-    <article class="note span-2" id="metrics-review-card">
-      <div class="note-caption">Review spending categories</div>
-      <p class="hint" style="margin-top:0;">Confirm Plaid’s suggestion or pick a category — applies to this payee going forward.</p>
-      <p id="metrics-review-count" class="hint" style="display:none;margin-bottom:8px;"></p>
-      <div id="metrics-review-list"></div>
+    <article class="note span-2" id="metrics-table-card" style="display:none;margin-bottom:12px;">
+      <div class="note-caption">Transactions — set category per payee</div>
+      <p class="hint" style="margin-top:0;">Changes apply to this merchant going forward and refresh the charts above.</p>
+      <div id="metrics-table-wrap" class="metrics-table-wrap"></div>
+    </article>
+    <article class="note span-2" id="metrics-detail-table-card" style="display:none;margin-bottom:12px;">
+      <div class="note-caption">Monthly totals (detail)</div>
+      <div id="metrics-monthly-wrap"></div>
     </article>
   </div>
 
@@ -635,8 +654,12 @@ let merchantPendingReview = [];
 let transactionReview = [];
 let reviewDiagnostics = null;
 let spendingMetrics = null;
-let spendingReview = [];
+let metricsChartMonth = null;
+let metricsFilterAccount = '';
+let metricsShowTable = false;
 let activeTab = 'planner';
+
+const CHART_CARD_COLORS = ['var(--good)', '#5eead4', '#a78bfa', '#fbbf24'];
 let linkedAccounts = null;
 let onboarding = null;
 let pendingPlaidLinkMode = 'first_link';
@@ -1187,8 +1210,6 @@ function renderReview() {
 
 function esc(s) { return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;'); }
 
-const SPENDING_QUICK = ['food_and_drink', 'groceries', 'shopping', 'travel', 'transportation', 'entertainment', 'other'];
-
 function switchTab(tab) {
   activeTab = tab;
   try { sessionStorage.setItem('cashflow_tab', tab); } catch (e) {}
@@ -1204,13 +1225,54 @@ function monthLabel(ym) {
   return new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
 }
 
+function metricsTableVisible() {
+  try {
+    metricsShowTable = sessionStorage.getItem('metrics_show_table') === '1';
+  } catch (e) { metricsShowTable = false; }
+  const cb = document.getElementById('metrics-show-table');
+  if (cb) cb.checked = metricsShowTable;
+  const card = document.getElementById('metrics-table-card');
+  const detail = document.getElementById('metrics-detail-table-card');
+  if (card) card.style.display = metricsShowTable ? '' : 'none';
+  if (detail) detail.style.display = metricsShowTable ? '' : 'none';
+}
+
+function toggleMetricsTable() {
+  const cb = document.getElementById('metrics-show-table');
+  metricsShowTable = !!(cb && cb.checked);
+  try { sessionStorage.setItem('metrics_show_table', metricsShowTable ? '1' : '0'); } catch (e) {}
+  metricsTableVisible();
+  renderSpendingMetrics();
+}
+
+function onMetricsFilterChange() {
+  const mp = document.getElementById('metrics-month-pick');
+  const ap = document.getElementById('metrics-account-pick');
+  metricsChartMonth = mp?.value || metricsChartMonth;
+  metricsFilterAccount = ap?.value || '';
+  loadSpendingMetrics();
+}
+
+function metricsQuery() {
+  const params = new URLSearchParams();
+  const m = metricsChartMonth || spendingMetrics?.current_month;
+  if (m) params.set('month', m);
+  if (metricsFilterAccount) params.set('account_id', metricsFilterAccount);
+  const q = params.toString();
+  return '/api/spending/metrics' + (q ? '?' + q : '');
+}
+
 async function loadSpendingMetrics() {
   const st = document.getElementById('metrics-status');
   if (st) st.textContent = 'Loading…';
   try {
-    const res = await api('/api/spending/review');
-    spendingMetrics = res.metrics;
-    spendingReview = res.merchants || [];
+    if (!metricsChartMonth && spendingMetrics?.current_month) {
+      metricsChartMonth = spendingMetrics.current_month;
+    }
+    spendingMetrics = await api(metricsQuery());
+    if (!metricsChartMonth) metricsChartMonth = spendingMetrics.current_month;
+    populateMetricsFilters();
+    metricsTableVisible();
     renderSpendingMetrics();
     if (st) st.textContent = '';
   } catch (e) {
@@ -1218,13 +1280,85 @@ async function loadSpendingMetrics() {
   }
 }
 
+function populateMetricsFilters() {
+  const m = spendingMetrics;
+  if (!m) return;
+  const mp = document.getElementById('metrics-month-pick');
+  const ap = document.getElementById('metrics-account-pick');
+  if (mp) {
+    const months = (m.months || []).map(x => x.month);
+    const sel = metricsChartMonth || m.current_month;
+    mp.innerHTML = (months.length ? months : [sel]).map(ym =>
+      `<option value="${ym}"${ym === sel ? ' selected' : ''}>${monthLabel(ym)}</option>`
+    ).join('');
+    if (!months.includes(sel) && sel) {
+      mp.innerHTML += `<option value="${sel}" selected>${monthLabel(sel)}</option>`;
+    }
+    metricsChartMonth = mp.value;
+  }
+  if (ap) {
+    const cards = m.cards || [];
+    const cur = metricsFilterAccount || '';
+    ap.innerHTML = '<option value="">All accounts</option>'
+      + '<option value="checking"' + (cur === 'checking' ? ' selected' : '') + '>Checking only</option>'
+      + cards.map(c => `<option value="${esc(c.account_id)}"${c.account_id === cur ? ' selected' : ''}>${esc(c.label)}</option>`).join('');
+    metricsFilterAccount = ap.value;
+  }
+}
+
+function renderMonthlySpendChart(m) {
+  const el = document.getElementById('metrics-monthly-chart');
+  if (!el) return;
+  const rows = [...(m.months || [])].sort((a, b) => a.month.localeCompare(b.month));
+  if (!rows.length) {
+    el.innerHTML = '<p class="hint">No spending in cache yet. Connect bank and Sync.</p>';
+    return;
+  }
+  const max = Math.max(...rows.map(r => r.aggregate), 1);
+  el.innerHTML = `<div class="chart-monthly">${rows.map(r => {
+    const h = Math.max(2, Math.round((r.aggregate / max) * 120));
+    return `<div class="chart-monthly-col" title="${monthLabel(r.month)}: ${f(r.aggregate)}">
+      <div class="chart-monthly-bar" style="height:${h}px"></div>
+      <span class="chart-monthly-lbl">${monthLabel(r.month)}</span>
+    </div>`;
+  }).join('')}</div>`;
+}
+
+function renderCardSpendChart(m) {
+  const el = document.getElementById('metrics-card-chart');
+  if (!el) return;
+  const cards = m.cards || [];
+  const rows = [...(m.months || [])].sort((a, b) => a.month.localeCompare(b.month));
+  if (!rows.length || !cards.length) {
+    el.innerHTML = '';
+    return;
+  }
+  const max = Math.max(...rows.flatMap(r => cards.map(c => (r.by_card || {})[c.account_id] || 0)), 1);
+  const legend = cards.map((c, i) =>
+    `<span><i style="background:${CHART_CARD_COLORS[i % CHART_CARD_COLORS.length]}"></i>${esc(c.label)}</span>`
+  ).join('');
+  el.innerHTML = `<div class="chart-legend">${legend}</div><div class="chart-monthly">${rows.map(r => {
+    const segs = cards.map((c, i) => {
+      const amt = (r.by_card || {})[c.account_id] || 0;
+      const h = Math.max(amt > 0 ? 2 : 0, Math.round((amt / max) * 100));
+      return `<div class="chart-monthly-bar" style="height:${h}px;background:${CHART_CARD_COLORS[i % CHART_CARD_COLORS.length]};opacity:0.9"></div>`;
+    }).join('');
+    return `<div class="chart-monthly-col" title="${monthLabel(r.month)}">${segs}<span class="chart-monthly-lbl">${monthLabel(r.month)}</span></div>`;
+  }).join('')}</div>`;
+}
+
+function categorySelectHtml(norm, currentId, options) {
+  return `<select onchange="classifySpendingMerchant(${JSON.stringify(norm)}, this.value)">`
+    + options.map(o => `<option value="${esc(o.id)}"${o.id === currentId ? ' selected' : ''}>${esc(o.label)}</option>`).join('')
+    + '</select>';
+}
+
 function renderSpendingMetrics() {
   const m = spendingMetrics;
   const head = document.getElementById('metrics-headline');
-  const monthly = document.getElementById('metrics-monthly-wrap');
   const cats = document.getElementById('metrics-categories-wrap');
-  const review = document.getElementById('metrics-review-list');
-  const rc = document.getElementById('metrics-review-count');
+  const monthly = document.getElementById('metrics-monthly-wrap');
+  const tableWrap = document.getElementById('metrics-table-wrap');
   if (!m || !head) return;
 
   const agg = m.current_month_aggregate ?? 0;
@@ -1234,24 +1368,15 @@ function renderSpendingMetrics() {
   }).join('');
   head.innerHTML = `<span class="big-amt">${f(agg)}</span> ${chips || '<span class="hint">No linked cards — connect and sync.</span>'}`;
 
-  const cards = m.cards || [];
-  if (!m.months || !m.months.length) {
-    monthly.innerHTML = '<p class="hint">No spending in cache yet. Connect bank, sync, and wait for card transactions to load.</p>';
-  } else {
-    const cols = cards.map(c => `<th>${esc(c.label)}</th>`).join('');
-    const rows = m.months.map(row => {
-      const byCard = row.by_card || {};
-      const tds = cards.map(c => `<td>${f(byCard[c.account_id] || 0)}</td>`).join('');
-      return `<tr><td>${monthLabel(row.month)}</td>${tds}<td><strong>${f(row.aggregate)}</strong></td><td class="hint">${f(row.checking)}</td></tr>`;
-    }).join('');
-    monthly.innerHTML = `<table class="metrics-table"><thead><tr><th>Month</th>${cols}<th>Total</th><th>Checking</th></tr></thead><tbody>${rows}</tbody></table>`;
-  }
+  renderMonthlySpendChart(m);
+  renderCardSpendChart(m);
 
-  const cur = (m.months || []).find(x => x.month === m.current_month);
-  const catRows = cur?.by_category || [];
+  const pickMonth = metricsChartMonth || m.current_month;
+  const monthRow = (m.months || []).find(x => x.month === pickMonth);
+  const catRows = monthRow?.by_category || [];
   const maxCat = catRows.length ? Math.max(...catRows.map(c => c.amount)) : 1;
   if (!catRows.length) {
-    cats.innerHTML = '<p class="hint">No categorized spend this month yet.</p>';
+    cats.innerHTML = `<p class="hint">No spend in ${monthLabel(pickMonth)} for this filter.</p>`;
   } else {
     cats.innerHTML = catRows.map(c => {
       const pct = maxCat ? Math.round((c.amount / maxCat) * 100) : 0;
@@ -1259,37 +1384,39 @@ function renderSpendingMetrics() {
     }).join('');
   }
 
-  const unrev = spendingReview.length;
-  if (rc) {
-    rc.style.display = unrev ? 'block' : 'none';
-    rc.textContent = unrev ? `${unrev} payee${unrev === 1 ? '' : 's'} need a spending category.` : '';
+  if (metricsShowTable && monthly) {
+    const cards = m.cards || [];
+    if (!m.months || !m.months.length) {
+      monthly.innerHTML = '<p class="hint">No data.</p>';
+    } else {
+      const cols = cards.map(c => `<th>${esc(c.label)}</th>`).join('');
+      const rows = m.months.map(row => {
+        const byCard = row.by_card || {};
+        const tds = cards.map(c => `<td>${f(byCard[c.account_id] || 0)}</td>`).join('');
+        return `<tr><td>${monthLabel(row.month)}</td>${tds}<td><strong>${f(row.aggregate)}</strong></td><td class="hint">${f(row.checking)}</td></tr>`;
+      }).join('');
+      monthly.innerHTML = `<table class="metrics-table"><thead><tr><th>Month</th>${cols}<th>Total</th><th>Checking</th></tr></thead><tbody>${rows}</tbody></table>`;
+    }
   }
-  if (!review) return;
-  if (!unrev) {
-    review.innerHTML = '<p class="hint">All payees in the review window have categories — or sync to import card transactions.</p>';
-    return;
+
+  if (metricsShowTable && tableWrap) {
+    const txs = m.transactions || [];
+    const opts = m.category_options || [];
+    if (!txs.length) {
+      tableWrap.innerHTML = '<p class="hint">No transactions for this month/filter.</p>';
+    } else {
+      tableWrap.innerHTML = `<table class="metrics-table"><thead><tr>
+        <th>Date</th><th>Payee</th><th>Account</th><th>Amount</th><th>Category</th><th></th>
+      </tr></thead><tbody>${txs.map(t => `<tr>
+        <td>${ds(t.date)}</td>
+        <td>${esc(t.merchant_name)}</td>
+        <td class="hint">${esc(t.account_label)}</td>
+        <td>${f(t.amount)}</td>
+        <td>${categorySelectHtml(t.norm, t.category_id, opts)}</td>
+        <td>${t.needs_category_review ? '<span class="tag tag-warn">suggested</span>' : ''}</td>
+      </tr>`).join('')}</tbody></table>`;
+    }
   }
-  const opts = m.category_options || [];
-  const optMap = {};
-  opts.forEach(o => { optMap[o.id] = o.label; });
-  review.innerHTML = spendingReview.map((g) => {
-    const quick = SPENDING_QUICK.map(cid => {
-      const lbl = optMap[cid] || cid;
-      return `<button class="btn btn-sm" type="button" onclick='classifySpendingMerchant(${JSON.stringify(g.norm)}, ${JSON.stringify(cid)})'>${esc(lbl)}</button>`;
-    }).join('');
-    return `<div class="review-note">
-      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-        <strong>${esc(g.display_name)}</strong>
-        <span class="hint">${g.transaction_count} tx · ${f(g.total_amount)}</span>
-      </div>
-      <span class="tag">${esc(g.sample_account_label || '')}</span>
-      <span class="tag">suggested: ${esc(g.suggested_category_label)}</span>
-      <div class="review-actions" style="margin-top:8px;">
-        <button class="btn btn-sm btn-go" type="button" onclick='classifySpendingMerchant(${JSON.stringify(g.norm)}, ${JSON.stringify(g.suggested_category_id)})'>Confirm</button>
-        ${quick}
-      </div>
-    </div>`;
-  }).join('');
 }
 
 async function classifySpendingMerchant(norm, categoryId) {
@@ -1298,9 +1425,7 @@ async function classifySpendingMerchant(norm, categoryId) {
     body: JSON.stringify({ category: categoryId }),
   });
   if (res.data) state = res.data;
-  spendingMetrics = res.metrics;
-  spendingReview = res.merchants || [];
-  renderSpendingMetrics();
+  await loadSpendingMetrics();
 }
 
 async function classify(id, role) {
