@@ -623,7 +623,7 @@
       <div id="metrics-headline" class="metrics-headline">
         <p class="hint">Loading…</p>
       </div>
-      <p class="hint" id="metrics-scope-hint" style="margin:0;">Card purchases plus discretionary checking (bills and card payments excluded). History up to 24 months — run <strong>Sync</strong> after an update to backfill.</p>
+      <p class="hint" id="metrics-scope-hint" style="margin:0;">Card purchases plus discretionary checking (bills and card payments excluded). Credit cards use a <strong>rolling archive</strong> (up to 24 months) built each <strong>Sync</strong> — Plaid only sends ~3 months of card feed at a time, so history grows week by week. Charts hide months with $0 for the selected series.</p>
     </article>
     <article class="note span-2" style="margin-bottom:12px;">
       <div class="note-caption">Spend trend (3-mo moving average)</div>
@@ -1398,8 +1398,12 @@ function renderSpendLineChart(m) {
   const el = document.getElementById('metrics-line-chart');
   if (!el) return;
   const series = m.spend_series || [];
-  if (series.length < 2) {
-    el.innerHTML = '<p class="hint">Need more months of data — Sync to backfill history.</p>';
+  if (series.length < 1) {
+    el.innerHTML = '<p class="hint">No spend in this series yet — pick another month or Sync to grow the card archive.</p>';
+    return;
+  }
+  if (series.length === 1) {
+    el.innerHTML = `<p class="hint">Only one month with spend so far (${monthLabel(series[0].month)}: ${f(series[0].amount)}). Keep syncing to build a longer chart.</p>`;
     return;
   }
   const amounts = series.map(p => p.amount);

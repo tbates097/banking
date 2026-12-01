@@ -157,6 +157,7 @@ class AppData(BaseModel):
     merchant_spending_categories: dict[str, str] = Field(default_factory=dict)
     bill_setup_complete: bool = False
     transaction_cache: list[TransactionSnapshot] = Field(default_factory=list)
+    card_metrics_archive: list[TransactionSnapshot] = Field(default_factory=list)
     transaction_import_account_ids: list[str] = Field(default_factory=list)
     plaid_account_types: dict[str, Literal["depository", "credit"]] = Field(
         default_factory=dict

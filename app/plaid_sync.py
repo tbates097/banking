@@ -200,7 +200,6 @@ def sync_from_plaid(data: AppData) -> SyncResult:
     all_by_id: dict[str, dict[str, Any]] = {}
     account_item_map: dict[str, str] = {}
     cc_total = 0
-    data.transaction_cache = []
     data.last_sync_transaction_stats = {}
 
     refresh_done = False
@@ -300,8 +299,16 @@ def sync_from_plaid(data: AppData) -> SyncResult:
 
     data, bill_hints = refresh_bill_days_from_transactions(data)
     warnings.extend(bill_hints)
+    from app.card_metrics_archive import merge_card_metrics_archive
     from app.transaction_diagnostics import sync_depth_summary_line
 
+    data = merge_card_metrics_archive(data)
+    n_arch = len(data.card_metrics_archive)
+    if n_arch:
+        warnings.append(
+            f"Card metrics archive: {n_arch} transactions (grows each Sync while Plaid "
+            "only sends ~90 days on credit cards — history builds over time)."
+        )
     warnings.append(sync_depth_summary_line(data))
     return SyncResult(
         data=data, warnings=warnings, credit_cards_from_plaid=cc_total

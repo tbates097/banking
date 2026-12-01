@@ -9,6 +9,7 @@ from app.models import AppData, TransactionSnapshot
 from app.stream_review import normalize_merchant, parse_plaid_date
 from app.account_reconcile import credit_card_account_aliases, credit_card_history_gap
 from app.transaction_diagnostics import transaction_depth_diagnostics
+from app.card_metrics_archive import metrics_transaction_feed
 from app.transaction_discovery import (
     checking_transactions,
     credit_card_account_ids,
@@ -209,7 +210,7 @@ def enriched_spending_rows(data: AppData) -> list[dict[str, Any]]:
     checking_ids = {t.account_id for t in checking_transactions(data) if t.account_id}
     labels = card_account_labels(data)
     rows: list[dict[str, Any]] = []
-    for tx in data.transaction_cache:
+    for tx in metrics_transaction_feed(data):
         source: SpendSource | None = None
         card_hit = _eligible_card_spend(tx, data)
         purchase_amt = None
@@ -309,7 +310,7 @@ def spending_metrics_payload(
             by_month_checking[mk] += amt
 
     months_chrono = sorted(months_set)
-    months = sorted(months_set, reverse=True)
+    months_desc = sorted(months_set, reverse=True)
     current_month = date.today().strftime("%Y-%m")
     earliest_month = months_chrono[0] if months_chrono else None
     latest_month = months_chrono[-1] if months_chrono else None
@@ -320,7 +321,7 @@ def spending_metrics_payload(
     ]
 
     monthly: list[dict[str, Any]] = []
-    for mk in months:
+    for mk in months_desc:
         card_totals = {
             cid: round(by_month_card[mk].get(cid, 0), 2) for cid in cc_ids
         }
@@ -361,10 +362,19 @@ def spending_metrics_payload(
         return by_month_card[mk].get(table_account_id, 0.0)
 
     through = table_month or latest_month or current_month
-    series_months = [m for m in months_chrono if m <= through]
+
+    def month_has_chart_spend(mk: str) -> bool:
+        return series_amount(mk) > 0
+
+    series_months = [
+        m
+        for m in months_chrono
+        if m <= through and month_has_chart_spend(m)
+    ]
     spend_series = [
         {"month": mk, "amount": round(series_amount(mk), 2)} for mk in series_months
     ]
+    months_visible = [row for row in monthly if month_has_chart_spend(row["month"])]
 
     tx_month = table_month or current_month
     cat_focus: dict[str, float] = defaultdict(float)
@@ -387,7 +397,9 @@ def spending_metrics_payload(
         "current_month_aggregate": cur_agg,
         "current_month_by_card": cur_by_card,
         "cards": cards_meta,
-        "months": monthly,
+        "months": months_visible,
+        "months_all": monthly,
+        "card_metrics_archive_size": len(data.card_metrics_archive),
         "category_options": [
             {"id": k, "label": v} for k, v in CATEGORY_LABELS.items()
         ],

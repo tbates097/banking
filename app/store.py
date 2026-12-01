@@ -100,6 +100,13 @@ def normalize_app_data(data: AppData) -> AppData:
     from app.plaid_accounts import remember_plaid_account_metadata
 
     remember_plaid_account_metadata(data)
+    from app.card_metrics_archive import (
+        merge_card_metrics_archive,
+        seed_card_metrics_archive_from_cache,
+    )
+
+    data = seed_card_metrics_archive_from_cache(data)
+    data = merge_card_metrics_archive(data)
     if data.transaction_import_account_ids:
         data.transaction_import_account_ids = [
             i
