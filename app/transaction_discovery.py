@@ -393,6 +393,13 @@ def _plaid_tx_to_snapshot(d: dict[str, Any]) -> TransactionSnapshot | None:
         ds = dt.isoformat()
     else:
         ds = str(dt)[:10]
+    pfc = d.get("personal_finance_category") or {}
+    pfc_detailed = pfc.get("detailed") or (
+        "/".join(d.get("category") or []) if d.get("category") else None
+    )
+    pfc_primary = pfc.get("primary")
+    if not pfc_primary and pfc_detailed:
+        pfc_primary = pfc_detailed.split("/")[0] if "/" in pfc_detailed else pfc_detailed
     return TransactionSnapshot(
         transaction_id=tid,
         date=ds,
@@ -401,6 +408,8 @@ def _plaid_tx_to_snapshot(d: dict[str, Any]) -> TransactionSnapshot | None:
         name=d.get("name") or "",
         account_id=d.get("account_id"),
         pending=bool(d.get("pending")),
+        pfc_primary=pfc_primary,
+        pfc_detailed=pfc_detailed,
     )
 
 

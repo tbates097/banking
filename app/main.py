@@ -46,6 +46,12 @@ from app.plaid_sync import (
     store_token,
     sync_from_plaid,
 )
+from app.spending_metrics import (
+    apply_spending_merchant_patch,
+    spending_metrics_payload,
+    spending_review_count,
+    spending_review_items,
+)
 from app.stream_review import apply_stream_patch, needs_review_count
 from app.store import decrypt_token, load_app_data_flexible, save_app_data_flexible
 
@@ -80,6 +86,10 @@ class StreamPatch(BaseModel):
 
 class MerchantPatch(BaseModel):
     role: str
+
+
+class SpendingCategoryPatch(BaseModel):
+    category: str
 
 
 class BillLabelAccountsBody(BaseModel):
@@ -481,6 +491,42 @@ def patch_merchant(norm: str, body: MerchantPatch, request: Request):
         "review_diagnostics": review_diagnostics(data),
         "plan": plan_payload,
         "data": data.model_dump(mode="json"),
+    }
+
+
+@app.get("/api/spending/metrics")
+def get_spending_metrics(request: Request):
+    _auth(request)
+    data = load_app_data_flexible()
+    return spending_metrics_payload(data)
+
+
+@app.get("/api/spending/review")
+def get_spending_review(request: Request):
+    _auth(request)
+    data = load_app_data_flexible()
+    return {
+        "merchants": spending_review_items(data),
+        "unreviewed_count": spending_review_count(data),
+        "metrics": spending_metrics_payload(data),
+    }
+
+
+@app.patch("/api/spending/merchants/{norm}")
+def patch_spending_merchant(norm: str, body: SpendingCategoryPatch, request: Request):
+    _auth(request)
+    data = load_app_data_flexible()
+    try:
+        data = apply_spending_merchant_patch(data, norm, body.category)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    save_app_data_flexible(data)
+    return {
+        "ok": True,
+        "data": data.model_dump(mode="json"),
+        "metrics": spending_metrics_payload(data),
+        "merchants": spending_review_items(data),
+        "unreviewed_count": spending_review_count(data),
     }
 
 

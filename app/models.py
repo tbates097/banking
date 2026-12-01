@@ -55,6 +55,8 @@ class TransactionSnapshot(BaseModel):
     name: str = ""
     account_id: str | None = None
     pending: bool = False
+    pfc_primary: str | None = None
+    pfc_detailed: str | None = None
 
 
 class ManualBill(BaseModel):
@@ -150,6 +152,7 @@ class AppData(BaseModel):
     plaid_transactions_cursor: str | None = None
     transactions_lookback_days: int = 365
     merchant_roles: dict[str, StreamRole] = Field(default_factory=dict)
+    merchant_spending_categories: dict[str, str] = Field(default_factory=dict)
     bill_setup_complete: bool = False
     transaction_cache: list[TransactionSnapshot] = Field(default_factory=list)
     transaction_import_account_ids: list[str] = Field(default_factory=list)

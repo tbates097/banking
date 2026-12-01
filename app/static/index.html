@@ -37,6 +37,20 @@
     min-height: 100vh;
   }
   .shell { max-width: 1100px; margin: 0 auto; padding: 1rem 1rem 4rem; }
+  .tab-bar { display: flex; gap: 8px; margin: 12px 0 14px; }
+  .tab-btn.active { border-color: var(--good); color: var(--good); }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+  .metrics-headline { display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline; margin-bottom: 12px; }
+  .metrics-headline .big-amt { font-size: 1.5rem; font-weight: 700; }
+  .metrics-chip { font-size: 11px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--mute); }
+  .metrics-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+  .metrics-table th, .metrics-table td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: right; }
+  .metrics-table th:first-child, .metrics-table td:first-child { text-align: left; }
+  .metrics-table th { color: var(--dim); font-weight: 400; font-size: 10px; text-transform: uppercase; }
+  .cat-bar-row { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; }
+  .cat-bar-track { flex: 1; height: 6px; background: var(--raise); border-radius: 3px; overflow: hidden; }
+  .cat-bar-fill { height: 100%; background: var(--good); opacity: 0.7; }
 
   .topbar {
     display: flex;
@@ -446,6 +460,13 @@
     <button class="btn btn-icon" onclick="doLogout()" title="Log out">⎋</button>
   </header>
 
+  <div class="tab-bar">
+    <button type="button" class="btn tab-btn active" id="tab-btn-planner" onclick="switchTab('planner')">Planner</button>
+    <button type="button" class="btn tab-btn" id="tab-btn-metrics" onclick="switchTab('metrics')">Metrics</button>
+  </div>
+
+  <div id="tab-planner" class="tab-panel active">
+
   <div class="cmd-row">
     <div class="cmd-field">
       <label for="tgt">Through</label>
@@ -556,6 +577,37 @@
 
     <div id="results-zone"></div>
   </div>
+
+  </div>
+
+  <div id="tab-metrics" class="tab-panel">
+    <div class="pills" style="margin-bottom:12px;">
+      <button class="btn" onclick="syncBank()">Sync</button>
+      <span id="metrics-status" class="hint"></span>
+    </div>
+    <article class="note span-2" style="margin-bottom:12px;">
+      <div class="note-caption">This month — all spend</div>
+      <div id="metrics-headline" class="metrics-headline">
+        <p class="hint">Loading…</p>
+      </div>
+      <p class="hint" id="metrics-scope-hint" style="margin:0;">Card purchases plus discretionary checking (bills and card payments excluded).</p>
+    </article>
+    <article class="note span-2" style="margin-bottom:12px;">
+      <div class="note-caption">Monthly by card</div>
+      <div id="metrics-monthly-wrap"></div>
+    </article>
+    <article class="note" style="margin-bottom:12px;">
+      <div class="note-caption">Categories (current month)</div>
+      <div id="metrics-categories-wrap"></div>
+    </article>
+    <article class="note span-2" id="metrics-review-card">
+      <div class="note-caption">Review spending categories</div>
+      <p class="hint" style="margin-top:0;">Confirm Plaid’s suggestion or pick a category — applies to this payee going forward.</p>
+      <p id="metrics-review-count" class="hint" style="display:none;margin-bottom:8px;"></p>
+      <div id="metrics-review-list"></div>
+    </article>
+  </div>
+
 </div>
 
 <script>
@@ -582,6 +634,9 @@ let merchantReview = [];
 let merchantPendingReview = [];
 let transactionReview = [];
 let reviewDiagnostics = null;
+let spendingMetrics = null;
+let spendingReview = [];
+let activeTab = 'planner';
 let linkedAccounts = null;
 let onboarding = null;
 let pendingPlaidLinkMode = 'first_link';
@@ -613,6 +668,10 @@ async function boot() {
     await loadState();
   } catch (e) {}
   setDefaultDates();
+  try {
+    const saved = sessionStorage.getItem('cashflow_tab');
+    if (saved === 'metrics') switchTab('metrics');
+  } catch (e) {}
 }
 
 async function doLogin() {
@@ -1128,6 +1187,122 @@ function renderReview() {
 
 function esc(s) { return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;'); }
 
+const SPENDING_QUICK = ['food_and_drink', 'groceries', 'shopping', 'travel', 'transportation', 'entertainment', 'other'];
+
+function switchTab(tab) {
+  activeTab = tab;
+  try { sessionStorage.setItem('cashflow_tab', tab); } catch (e) {}
+  document.getElementById('tab-planner').classList.toggle('active', tab === 'planner');
+  document.getElementById('tab-metrics').classList.toggle('active', tab === 'metrics');
+  document.getElementById('tab-btn-planner').classList.toggle('active', tab === 'planner');
+  document.getElementById('tab-btn-metrics').classList.toggle('active', tab === 'metrics');
+  if (tab === 'metrics') loadSpendingMetrics();
+}
+
+function monthLabel(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+}
+
+async function loadSpendingMetrics() {
+  const st = document.getElementById('metrics-status');
+  if (st) st.textContent = 'Loading…';
+  try {
+    const res = await api('/api/spending/review');
+    spendingMetrics = res.metrics;
+    spendingReview = res.merchants || [];
+    renderSpendingMetrics();
+    if (st) st.textContent = '';
+  } catch (e) {
+    if (st) st.textContent = e.message || 'Failed to load metrics';
+  }
+}
+
+function renderSpendingMetrics() {
+  const m = spendingMetrics;
+  const head = document.getElementById('metrics-headline');
+  const monthly = document.getElementById('metrics-monthly-wrap');
+  const cats = document.getElementById('metrics-categories-wrap');
+  const review = document.getElementById('metrics-review-list');
+  const rc = document.getElementById('metrics-review-count');
+  if (!m || !head) return;
+
+  const agg = m.current_month_aggregate ?? 0;
+  const chips = (m.cards || []).map(c => {
+    const amt = (m.current_month_by_card || {})[c.account_id] || 0;
+    return `<span class="metrics-chip">${esc(c.label)} · ${f(amt)}</span>`;
+  }).join('');
+  head.innerHTML = `<span class="big-amt">${f(agg)}</span> ${chips || '<span class="hint">No linked cards — connect and sync.</span>'}`;
+
+  const cards = m.cards || [];
+  if (!m.months || !m.months.length) {
+    monthly.innerHTML = '<p class="hint">No spending in cache yet. Connect bank, sync, and wait for card transactions to load.</p>';
+  } else {
+    const cols = cards.map(c => `<th>${esc(c.label)}</th>`).join('');
+    const rows = m.months.map(row => {
+      const byCard = row.by_card || {};
+      const tds = cards.map(c => `<td>${f(byCard[c.account_id] || 0)}</td>`).join('');
+      return `<tr><td>${monthLabel(row.month)}</td>${tds}<td><strong>${f(row.aggregate)}</strong></td><td class="hint">${f(row.checking)}</td></tr>`;
+    }).join('');
+    monthly.innerHTML = `<table class="metrics-table"><thead><tr><th>Month</th>${cols}<th>Total</th><th>Checking</th></tr></thead><tbody>${rows}</tbody></table>`;
+  }
+
+  const cur = (m.months || []).find(x => x.month === m.current_month);
+  const catRows = cur?.by_category || [];
+  const maxCat = catRows.length ? Math.max(...catRows.map(c => c.amount)) : 1;
+  if (!catRows.length) {
+    cats.innerHTML = '<p class="hint">No categorized spend this month yet.</p>';
+  } else {
+    cats.innerHTML = catRows.map(c => {
+      const pct = maxCat ? Math.round((c.amount / maxCat) * 100) : 0;
+      return `<div class="cat-bar-row"><span style="min-width:110px;">${esc(c.label)}</span><div class="cat-bar-track"><div class="cat-bar-fill" style="width:${pct}%"></div></div><span>${f(c.amount)}</span></div>`;
+    }).join('');
+  }
+
+  const unrev = spendingReview.length;
+  if (rc) {
+    rc.style.display = unrev ? 'block' : 'none';
+    rc.textContent = unrev ? `${unrev} payee${unrev === 1 ? '' : 's'} need a spending category.` : '';
+  }
+  if (!review) return;
+  if (!unrev) {
+    review.innerHTML = '<p class="hint">All payees in the review window have categories — or sync to import card transactions.</p>';
+    return;
+  }
+  const opts = m.category_options || [];
+  const optMap = {};
+  opts.forEach(o => { optMap[o.id] = o.label; });
+  review.innerHTML = spendingReview.map((g) => {
+    const quick = SPENDING_QUICK.map(cid => {
+      const lbl = optMap[cid] || cid;
+      return `<button class="btn btn-sm" type="button" onclick='classifySpendingMerchant(${JSON.stringify(g.norm)}, ${JSON.stringify(cid)})'>${esc(lbl)}</button>`;
+    }).join('');
+    return `<div class="review-note">
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <strong>${esc(g.display_name)}</strong>
+        <span class="hint">${g.transaction_count} tx · ${f(g.total_amount)}</span>
+      </div>
+      <span class="tag">${esc(g.sample_account_label || '')}</span>
+      <span class="tag">suggested: ${esc(g.suggested_category_label)}</span>
+      <div class="review-actions" style="margin-top:8px;">
+        <button class="btn btn-sm btn-go" type="button" onclick='classifySpendingMerchant(${JSON.stringify(g.norm)}, ${JSON.stringify(g.suggested_category_id)})'>Confirm</button>
+        ${quick}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+async function classifySpendingMerchant(norm, categoryId) {
+  const res = await api(`/api/spending/merchants/${encodeURIComponent(norm)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ category: categoryId }),
+  });
+  if (res.data) state = res.data;
+  spendingMetrics = res.metrics;
+  spendingReview = res.merchants || [];
+  renderSpendingMetrics();
+}
+
 async function classify(id, role) {
   const res = await api(`/api/streams/${id}`, { method: 'PATCH', body: JSON.stringify({ role }) });
   streamsMap[id] = res.stream;
@@ -1265,14 +1440,20 @@ function addManualCard() {
   saveState();
 }
 
-function addSuggestedCcPayment(windowStart, accountId, amt) {
+async function addSuggestedCcPayment(windowStart, accountId, amt, btn) {
   const card = creditCards.find(c => c.account_id === accountId);
   const label = card ? (card.name + (card.mask ? ' ···' + card.mask : '')) : 'CC payment';
   ccs.push({ date: windowStart, note: label, amt: amt });
   if (card) card.balance = Math.max(0, card.balance - amt);
   renderCC();
   renderCreditCards();
-  saveState();
+  if (btn) { btn.disabled = true; btn.textContent = '…'; }
+  try {
+    await replan();
+  } catch (e) {
+    document.getElementById('sync-status').textContent = 'Could not refresh plan: ' + (e.message || e);
+    if (btn) { btn.disabled = false; btn.textContent = 'Add'; }
+  }
 }
 
 function renderGoals() {
@@ -1405,6 +1586,7 @@ async function syncBank() {
     updateOnboardingToolbar();
     if (state.bill_setup_complete && ((transactionReview||[]).some(t => t.needs_review) || res.needs_review_count)) openReview();
     await saveState();
+    if (activeTab === 'metrics') await loadSpendingMetrics();
   } catch (e) {
     document.getElementById('sync-status').textContent = e.message;
     const st = document.getElementById('setup-sync-status');
@@ -1455,7 +1637,7 @@ function renderPlan(res) {
         ${w.card_suggestions.map(sg => `
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;font-size:12px;align-items:center;">
             <span>${esc(sg.name)} ${sg.mask ? '···'+esc(sg.mask) : ''} — owe ${f(sg.balance)}, suggest ${f(sg.suggested_amount)}</span>
-            <button class="btn btn-sm" onclick="addSuggestedCcPayment('${w.window_start}','${sg.account_id}',${sg.suggested_amount})">Add</button>
+            <button class="btn btn-sm" onclick="addSuggestedCcPayment('${w.window_start}','${sg.account_id}',${sg.suggested_amount},this)">Add</button>
           </div>`).join('')}` : ''}
     </div>`).join('');
 
@@ -1474,7 +1656,7 @@ function renderPlan(res) {
   zone.scrollIntoView({ behavior: 'smooth' });
 }
 
-async function calc() {
+async function replan() {
   setDefaultDates();
   pullForm();
   await saveState();
@@ -1492,6 +1674,10 @@ async function calc() {
   };
   const res = await api('/api/plan', { method: 'POST', body: JSON.stringify(body) });
   renderPlan(res);
+}
+
+async function calc() {
+  await replan();
 }
 
 if (!manualBills.length) {
