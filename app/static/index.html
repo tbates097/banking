@@ -1554,10 +1554,10 @@ function streamBillRow(s) {
   const amt = streamBillAmt(s);
   const desc = s.merchant_name || s.description || '';
   return `<div class="bill-row">
-    <input type="number" min="1" max="31" value="${day}" onchange="patchStreamBill(${sidJs}, 'day', +this.value)">
+    <input type="number" min="1" max="31" value="${day}" onchange='patchStreamBill(${sidJs}, "day", +this.value)'>
     <input type="text" value="${esc(desc)}" disabled title="Name from bank stream — remove with ×">
-    <input type="number" min="0" step="0.01" value="${amt}" onchange="patchStreamBill(${sidJs}, 'amount', +this.value)">
-    <button class="rm" type="button" title="Remove from bill list" onclick="removeStreamBill(${sidJs})">×</button>
+    <input type="number" min="0" step="0.01" value="${amt}" onchange='patchStreamBill(${sidJs}, "amount", +this.value)'>
+    <button class="rm" type="button" title="Remove from bill list" onclick='removeStreamBill(${sidJs})'>×</button>
   </div>`;
 }
 
@@ -1611,7 +1611,7 @@ function renderBillsUi() {
   }
   document.getElementById('bills-list').innerHTML = rows.map(r => {
     if (r.kind === 'manual') return manualRow(r.i, r.b);
-    if (r.kind === 'audit') return `<div class="bill-row hint"><div>—</div><div>${esc(r.desc)}</div><div>${f(r.amt)}</div><div><button class="rm" type="button" title="Dismiss stream" onclick="removeStreamBill(${JSON.stringify(r.s.stream_id)})">×</button></div></div>`;
+    if (r.kind === 'audit') return `<div class="bill-row hint"><div>—</div><div>${esc(r.desc)}</div><div>${f(r.amt)}</div><div><button class="rm" type="button" title="Dismiss stream" onclick='removeStreamBill(${JSON.stringify(r.s.stream_id)})'>×</button></div></div>`;
     return streamBillRow(r.s);
   }).join('');
 }
