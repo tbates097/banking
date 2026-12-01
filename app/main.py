@@ -336,6 +336,21 @@ def plaid_connection(request: Request):
     }
 
 
+@app.post("/api/plaid/probe-card-history")
+def plaid_probe_card_history(request: Request):
+    """Compare transactions/get vs Sync cache for each credit card (read-only)."""
+    _auth(request)
+    data = load_app_data_flexible()
+    if not bank_linked(data):
+        raise HTTPException(status_code=400, detail="Bank not connected")
+    from app.plaid_sync import plaid_client
+    from app.plaid_transactions_get import probe_credit_card_get_vs_cache
+    try:
+        return probe_credit_card_get_vs_cache(data, plaid_client())
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @app.patch("/api/plaid/bill-accounts")
 def patch_bill_label_accounts(body: BillLabelAccountsBody, request: Request):
     _auth(request)
