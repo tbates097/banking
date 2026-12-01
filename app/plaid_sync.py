@@ -19,6 +19,7 @@ from plaid.model.products import Products
 from plaid.model.transactions_recurring_get_request import (
     TransactionsRecurringGetRequest,
 )
+from plaid.model.transactions_refresh_request import TransactionsRefreshRequest
 
 from dataclasses import dataclass, field
 
@@ -174,6 +175,22 @@ def _fetch_balance_accounts(
     return balance_accounts
 
 
+def _request_transactions_refresh(
+    client: plaid_api.PlaidApi, access: str, warnings: list[str]
+) -> None:
+    try:
+        client.transactions_refresh(TransactionsRefreshRequest(access_token=access))
+        warnings.append(
+            "Asked your bank (via Plaid) to refresh transaction history — "
+            "sync may take longer this time."
+        )
+    except Exception:
+        log.exception("transactions_refresh failed")
+        warnings.append(
+            "Could not request a Plaid transaction refresh; continuing with sync."
+        )
+
+
 def sync_from_plaid(data: AppData) -> SyncResult:
     ensure_plaid_items(data)
     if not bank_linked(data):
@@ -183,7 +200,10 @@ def sync_from_plaid(data: AppData) -> SyncResult:
     all_by_id: dict[str, dict[str, Any]] = {}
     account_item_map: dict[str, str] = {}
     cc_total = 0
+    data.transaction_cache = []
+    data.last_sync_transaction_stats = {}
 
+    refresh_done = False
     for item in data.plaid_items:
         access = decrypt_token(item.access_token_enc)
         if not access:
@@ -191,6 +211,9 @@ def sync_from_plaid(data: AppData) -> SyncResult:
                 "Bank token could not be decrypted. Reconnect the bank "
                 "(TOKEN_FERNET_KEY must match the key used when you first linked)."
             )
+        if not refresh_done:
+            _request_transactions_refresh(client, access, warnings)
+            refresh_done = True
         balance_accounts = _fetch_balance_accounts(client, access, warnings)
         for acct in balance_accounts:
             aid = acct.get("account_id")
@@ -277,6 +300,9 @@ def sync_from_plaid(data: AppData) -> SyncResult:
 
     data, bill_hints = refresh_bill_days_from_transactions(data)
     warnings.extend(bill_hints)
+    from app.transaction_diagnostics import sync_depth_summary_line
+
+    warnings.append(sync_depth_summary_line(data))
     return SyncResult(
         data=data, warnings=warnings, credit_cards_from_plaid=cc_total
     )

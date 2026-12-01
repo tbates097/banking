@@ -751,7 +751,10 @@ function renderAccountRows(accounts) {
   return accounts.map((a) => {
     const mask = a.mask ? ` ···${a.mask}` : '';
     const typeTxt = a.is_credit ? 'Credit card' : (a.subtype || a.type || 'Account');
-    const txs = `${a.txs_cached} txns cached`;
+    let txs = `${a.txs_cached} txns cached`;
+    if (a.is_credit && a.txs_cached_direct != null && a.txs_cached_total > a.txs_cached_direct) {
+      txs = `${a.txs_cached_total} txns cached (${a.txs_cached_direct} on current Plaid link)`;
+    }
     const canBillList = a.type === 'depository' && !a.is_credit;
     const billChk = canBillList
       ? `<label class="hint" style="margin-left:auto;"><input type="checkbox" ${a.bill_label_enabled ? 'checked' : ''} onchange="toggleBillLabelAccount('${a.account_id}', this.checked)"> Use for bill list</label>`
@@ -1328,15 +1331,30 @@ async function loadSpendingMetrics() {
     metricsTableVisible();
     renderSpendingMetrics();
     if (st) {
-      const g = spendingMetrics?.card_history;
-      let hint = '';
+      const td = spendingMetrics?.transaction_depth;
+      const g = td?.card_history || spendingMetrics?.card_history;
+      const parts = [];
+      if (td?.plaid_env) parts.push(`Plaid ${td.plaid_env}`);
+      (td?.planner_card_depth || []).forEach(c => {
+        const mo = c.span_days ? Math.round(c.span_days / 30) : 0;
+        const mask = c.mask ? ` ···${c.mask}` : '';
+        if (c.txn_count_total !== c.txn_count_on_current_id) {
+          parts.push(`${c.label}${mask}: ${c.txn_count_total} tx (${c.txn_count_on_current_id} on current id, ~${mo} mo)`);
+        } else {
+          parts.push(`${c.label}${mask}: ${c.txn_count_total} tx (~${mo} mo)`);
+        }
+      });
       if (g && g.gap_days >= 60 && g.checking_span_days > 120) {
-        hint = ` Card history ~${Math.round(g.card_span_days / 30)} mo vs checking ~${Math.round(g.checking_span_days / 30)} mo — run Sync (watch yellow banner for a full-history refetch).`;
+        parts.push(`checking ~${Math.round(g.checking_span_days / 30)} mo — run Sync if card span is short`);
         if (g.unmapped_credit_like_accounts?.length) {
-          hint += ` Found ${g.unmapped_credit_like_accounts.length} unmapped credit account(s) in cache.`;
+          parts.push(`${g.unmapped_credit_like_accounts.length} unmapped credit account id(s)`);
         }
       }
-      st.textContent = hint;
+      const funnel = td?.metrics_funnel;
+      if (funnel && funnel.dropped_by_classification > 50) {
+        parts.push(`${funnel.dropped_by_classification} card txs not counted in metrics (classification)`);
+      }
+      st.textContent = parts.length ? parts.join(' · ') : '';
     }
   } catch (e) {
     if (st) st.textContent = e.message || 'Failed to load metrics';

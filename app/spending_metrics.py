@@ -8,6 +8,7 @@ from typing import Any, Literal
 from app.models import AppData, TransactionSnapshot
 from app.stream_review import normalize_merchant, parse_plaid_date
 from app.account_reconcile import credit_card_account_aliases, credit_card_history_gap
+from app.transaction_diagnostics import transaction_depth_diagnostics
 from app.transaction_discovery import (
     checking_transactions,
     credit_card_account_ids,
@@ -410,6 +411,7 @@ def spending_metrics_payload(
             for cid, amt in sorted(cat_focus.items(), key=lambda x: -x[1])
         ],
         "card_history": credit_card_history_gap(data),
+        "transaction_depth": transaction_depth_diagnostics(data),
     }
     if include_transactions:
         payload["transactions"] = spending_table_items(

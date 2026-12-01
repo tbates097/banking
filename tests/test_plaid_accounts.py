@@ -1,6 +1,6 @@
 from app.models import AppData, CreditCardAccount, PlaidLinkedAccount, TransactionSnapshot
 from app.onboarding import reset_bill_setup
-from app.plaid_accounts import validate_bill_account_alignment
+from app.plaid_accounts import linked_accounts_payload, validate_bill_account_alignment
 
 CHK = "checking-id"
 CC = "card-id"
@@ -64,6 +64,61 @@ def test_bill_review_empty_when_link_is_credit_cards_only():
         ],
     )
     assert bill_review_transactions(data) == []
+
+
+def test_linked_accounts_aggregates_credit_tx_counts_by_card():
+    savor_new = "savor-new"
+    savor_old = "savor-old"
+    data = AppData(
+        credit_cards=[
+            CreditCardAccount(
+                account_id=savor_new, name="Savor", mask="6698", pay_priority=0
+            ),
+        ],
+        plaid_account_masks={savor_old: "6698", savor_new: "6698"},
+        plaid_account_types={savor_old: "credit", savor_new: "credit"},
+        plaid_linked_accounts=[
+            PlaidLinkedAccount(
+                account_id=savor_new,
+                name="Savor",
+                mask="6698",
+                type="credit",
+                txs_cached=9,
+            ),
+            PlaidLinkedAccount(
+                account_id=savor_old,
+                name="Savor",
+                mask="6698",
+                type="credit",
+                txs_cached=171,
+            ),
+        ],
+        transaction_cache=[
+            TransactionSnapshot(
+                transaction_id=f"o{i}",
+                date="2025-06-01",
+                amount=10.0,
+                name="Shop",
+                account_id=savor_old,
+            )
+            for i in range(171)
+        ]
+        + [
+            TransactionSnapshot(
+                transaction_id=f"n{i}",
+                date="2026-11-01",
+                amount=5.0,
+                name="Cafe",
+                account_id=savor_new,
+            )
+            for i in range(9)
+        ],
+    )
+    payload = linked_accounts_payload(data)
+    savor_rows = [a for a in payload["accounts"] if "Savor" in (a["name"] or "")]
+    assert len(savor_rows) == 1
+    assert savor_rows[0]["txs_cached"] == 180
+    assert savor_rows[0]["txs_cached_direct"] == 9
 
 
 def test_reset_clears_bill_label_accounts():

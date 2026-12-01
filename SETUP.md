@@ -215,4 +215,5 @@ Not required for Sandbox testing. When you are ready for a real institution:
 | 401 / logged out | Wrong `APP_PASSWORD`; or `SESSION_SECRET` changed (clears sessions) |
 | Bank button missing | Set `PLAID_CLIENT_ID` and `PLAID_SECRET`, restart server |
 | Data lost on Vercel | Set `DATABASE_URL` on Vercel and redeploy |
+| Credit cards only show a few months in Metrics | **Sync** rebuilds cache from Plaid (730-day request). Check the yellow banner for per-card txn counts. If a card shows many txns “on legacy id” but Metrics is still short, use Plaid **Update accounts** (reconnect) with production keys. Dashboard should show `HISTORICAL_UPDATE_COMPLETE`. |
 | `npm` not recognized | Use **Option 1** (vercel.com) or install Node from nodejs.org |

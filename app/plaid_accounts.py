@@ -232,10 +232,17 @@ def sync_freshness(data: AppData) -> dict[str, Any]:
 
 
 def linked_accounts_payload(data: AppData) -> dict[str, Any]:
+    from app.account_reconcile import (
+        credit_card_account_aliases,
+        credit_card_cached_tx_counts,
+    )
+
     ensure_plaid_items(data)
     checking = data.checking_account_id
     accounts = []
     cc_ids = {c.account_id for c in data.credit_cards if c.account_id}
+    aliases = credit_card_account_aliases(data)
+    per_card_txs = credit_card_cached_tx_counts(data)
     for acct in data.plaid_linked_accounts:
         is_credit = (
             acct.type == "credit"
@@ -247,6 +254,18 @@ def linked_accounts_payload(data: AppData) -> dict[str, Any]:
             )
             or acct.account_id in cc_ids
         )
+        canon = aliases.get(acct.account_id)
+        if (
+            is_credit
+            and canon
+            and canon in cc_ids
+            and acct.account_id not in cc_ids
+        ):
+            continue
+        direct = acct.txs_cached
+        total = direct
+        if acct.account_id in cc_ids:
+            total = per_card_txs.get(acct.account_id, direct)
         accounts.append(
             {
                 "account_id": acct.account_id,
@@ -254,7 +273,9 @@ def linked_accounts_payload(data: AppData) -> dict[str, Any]:
                 "mask": acct.mask,
                 "type": acct.type,
                 "subtype": acct.subtype,
-                "txs_cached": acct.txs_cached,
+                "txs_cached": total,
+                "txs_cached_direct": direct,
+                "txs_cached_total": total if total != direct else direct,
                 "is_credit": is_credit,
                 "is_checking": acct.account_id == checking,
                 "bill_label_enabled": acct.account_id

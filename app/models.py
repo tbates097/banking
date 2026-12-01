@@ -167,6 +167,7 @@ class AppData(BaseModel):
     last_plaid_sync_at: str | None = None
     bill_label_account_ids: list[str] = Field(default_factory=list)
     last_transactions_sync_status: str | None = None
+    last_sync_transaction_stats: dict[str, Any] = Field(default_factory=dict)
 
 
 class PlanInput(BaseModel):

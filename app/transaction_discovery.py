@@ -187,6 +187,9 @@ def unreviewed_transactions_count(data: AppData) -> int:
 
 
 def review_diagnostics(data: AppData) -> dict[str, Any]:
+    from app.account_reconcile import credit_card_cached_tx_counts
+    from app.transaction_diagnostics import transaction_depth_diagnostics
+
     start, end = transaction_review_window(data)
     checking = bill_review_transactions(data)
     in_window = [
@@ -233,10 +236,12 @@ def review_diagnostics(data: AppData) -> dict[str, Any]:
             Counter(t.account_id for t in data.transaction_cache if t.account_id)
         ),
         "credit_card_account_ids": sorted(credit_card_account_ids(data)),
+        "cached_tx_count_by_card": credit_card_cached_tx_counts(data),
         "depository_review_account_ids": sorted(
             depository_review_account_ids(data)
         ),
         "bill_label_account_ids": list(data.bill_label_account_ids or []),
+        "transaction_depth": transaction_depth_diagnostics(data),
     }
 
 
@@ -252,9 +257,9 @@ def _run_transactions_sync_pass(
     *,
     cursor: str | None,
     with_days_requested: bool,
-) -> tuple[str | None, int, str | None, bool]:
-    """One cursor walk. Returns (new_cursor, added_count, status, success)."""
-    added = 0
+) -> tuple[str | None, dict[str, int], str | None, bool]:
+    """One cursor walk. Returns (new_cursor, stats, status, success)."""
+    stats = {"added": 0, "modified": 0, "removed": 0, "pages": 0}
     last_status: str | None = None
     options = None
     if with_days_requested:
@@ -273,20 +278,24 @@ def _run_transactions_sync_pass(
             resp = client.transactions_sync(req)
         except Exception:
             log.exception("transactions_sync failed")
-            return cursor, added, last_status, False
+            return cursor, stats, last_status, False
 
         resp_d = resp.to_dict() if hasattr(resp, "to_dict") else dict(resp)
+        stats["pages"] += 1
         status = resp_d.get("transactions_update_status")
         if status is not None:
             last_status = str(status)
         batch = resp_d.get("added", []) + resp_d.get("modified", [])
-        added += len(resp_d.get("added", []))
+        stats["added"] += len(resp_d.get("added", []))
+        stats["modified"] += len(resp_d.get("modified", []))
         for raw in batch:
             d = _txn_dict(raw)
             tx = _plaid_tx_to_snapshot(d)
             if tx:
                 by_id[tx.transaction_id] = tx
-        for raw in resp_d.get("removed", []):
+        removed_batch = resp_d.get("removed", [])
+        stats["removed"] += len(removed_batch)
+        for raw in removed_batch:
             d = _txn_dict(raw)
             tid = d.get("transaction_id")
             if tid and tid in by_id:
@@ -297,7 +306,7 @@ def _run_transactions_sync_pass(
             cursor = str(next_cur)
         if not resp_d.get("has_more"):
             break
-    return cursor, added, last_status, True
+    return cursor, stats, last_status, True
 
 
 def sync_transactions(
@@ -309,10 +318,9 @@ def sync_transactions(
     """Pull the full lookback window from Plaid each sync, then keep a local cache."""
     warnings: list[str] = []
     by_id = {t.transaction_id: t for t in data.transaction_cache}
-    added_total = 0
     last_status: str | None = None
 
-    cursor, n, last_status, ok = _run_transactions_sync_pass(
+    cursor, sync_stats, last_status, ok = _run_transactions_sync_pass(
         client,
         access,
         data,
@@ -320,7 +328,15 @@ def sync_transactions(
         cursor=None,
         with_days_requested=True,
     )
-    added_total += n
+    added_total = sync_stats.get("added", 0)
+    prev = dict(data.last_sync_transaction_stats or {})
+    for key in ("added", "modified", "removed", "pages"):
+        prev[key] = prev.get(key, 0) + sync_stats.get(key, 0)
+    data.last_sync_transaction_stats = {
+        **prev,
+        "cache_size_after": 0,
+        "status": last_status,
+    }
     if not ok:
         warnings.append(
             "Transaction history sync failed; using cached transactions."
@@ -337,6 +353,7 @@ def sync_transactions(
         list(by_id.values()), data.transactions_lookback_days
     )
     data.transaction_cache = pruned
+    data.last_sync_transaction_stats["cache_size_after"] = len(pruned)
     if item:
         item.last_transactions_sync_status = last_status
     data.last_transactions_sync_status = last_status
@@ -345,7 +362,9 @@ def sync_transactions(
     if checking_count:
         warnings.append(
             f"Loaded {checking_count} checking/depository transactions "
-            f"({len(pruned)} total on this bank link)."
+            f"({len(pruned)} total; Plaid added {added_total}, "
+            f"modified {sync_stats.get('modified', 0)}, "
+            f"{sync_stats.get('pages', 0)} pages, status {last_status or 'n/a'})."
         )
     elif pruned and not checking_count:
         accts = sorted({t.account_id for t in pruned if t.account_id})

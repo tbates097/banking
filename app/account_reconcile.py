@@ -198,6 +198,21 @@ def credit_card_history_gap(data: AppData) -> dict[str, Any]:
     }
 
 
+def credit_card_cached_tx_counts(data: AppData) -> dict[str, int]:
+    """Planner card account_id → transaction count across all aliased Plaid ids."""
+    aliases = credit_card_account_aliases(data)
+    counts = Counter(
+        t.account_id for t in data.transaction_cache if t.account_id
+    )
+    per_card: dict[str, int] = {}
+    for aid, n in counts.items():
+        canon = aliases.get(aid)
+        if not canon:
+            continue
+        per_card[canon] = per_card.get(canon, 0) + n
+    return per_card
+
+
 def needs_transaction_history_backfill(data: AppData) -> bool:
     gap = credit_card_history_gap(data)
     if gap["gap_days"] < 60:
