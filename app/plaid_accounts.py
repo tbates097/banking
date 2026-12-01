@@ -9,6 +9,33 @@ from app.models import AppData, PlaidLinkedAccount
 from app.plaid_items import bank_linked, ensure_plaid_items, institution_rows
 
 
+def remember_plaid_account_metadata(
+    data: AppData, balance_accounts: list[dict[str, Any]] | None = None
+) -> None:
+    """Persist mask/name per Plaid account_id so relinked ids still map to cards."""
+    if balance_accounts:
+        for acct in balance_accounts:
+            aid = acct.get("account_id")
+            if not aid:
+                continue
+            mask = acct.get("mask")
+            if mask:
+                data.plaid_account_masks[aid] = str(mask)
+            name = acct.get("official_name") or acct.get("name")
+            if name:
+                data.plaid_account_names[aid] = str(name)
+    for card in data.credit_cards:
+        if card.account_id and card.mask:
+            data.plaid_account_masks[card.account_id] = card.mask
+        if card.account_id and card.name:
+            data.plaid_account_names[card.account_id] = card.name
+    for la in data.plaid_linked_accounts:
+        if la.mask:
+            data.plaid_account_masks[la.account_id] = la.mask
+        if la.name and la.name != "Account":
+            data.plaid_account_names[la.account_id] = la.name
+
+
 def refresh_plaid_linked_accounts(
     data: AppData,
     balance_accounts: list[dict[str, Any]],
@@ -67,6 +94,7 @@ def refresh_plaid_linked_accounts(
 
     data.plaid_linked_accounts = rows
     data.last_plaid_sync_at = datetime.now(timezone.utc).isoformat()
+    remember_plaid_account_metadata(data, balance_accounts)
 
     if not data.bill_label_account_ids and not data.bill_setup_complete:
         data.bill_label_account_ids = default_bill_label_account_ids(data, rows)

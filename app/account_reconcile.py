@@ -1,15 +1,89 @@
 from __future__ import annotations
 
 from collections import Counter
+from datetime import date
 from typing import Any
 
 from app.credit_cards import is_credit_account
 from app.models import AppData
-from app.stream_review import normalize_merchant
+from app.stream_review import normalize_merchant, parse_plaid_date
 
 
 def _credit_card_account_ids(data: AppData) -> set[str]:
     return {c.account_id for c in data.credit_cards if c.account_id}
+
+
+def _checking_related_account_ids(data: AppData) -> set[str]:
+    ids: set[str] = set()
+    if data.checking_account_id:
+        ids.add(data.checking_account_id)
+    ids.update(i for i in (data.transaction_import_account_ids or []) if i)
+    ids.update(i for i in (data.bill_label_account_ids or []) if i)
+    return ids
+
+
+def _account_looks_like_credit(data: AppData, aid: str) -> bool:
+    if data.plaid_account_types.get(aid) == "credit":
+        return True
+    for la in data.plaid_linked_accounts:
+        if la.account_id == aid and (la.type or "").lower() == "credit":
+            return True
+    if aid in data.plaid_account_masks:
+        masks = {c.mask for c in data.credit_cards if c.mask}
+        if data.plaid_account_masks[aid] in masks:
+            return True
+    txs = [t for t in data.transaction_cache if t.account_id == aid]
+    if len(txs) < 3:
+        return False
+    pos = sum(1 for t in txs if t.amount > 0)
+    neg = sum(1 for t in txs if t.amount < 0)
+    payroll = sum(1 for t in txs if t.amount < -PAYROLL_INFLOW_MIN)
+    return payroll == 0 and pos >= neg and pos >= 3
+
+
+def _merchant_overlap_score(
+    data: AppData, orphan_id: str, card_id: str
+) -> int:
+    orphan_norms = {
+        normalize_merchant(t.merchant_name or t.name)
+        for t in data.transaction_cache
+        if t.account_id == orphan_id
+    }
+    card_norms = {
+        normalize_merchant(t.merchant_name or t.name)
+        for t in data.transaction_cache
+        if t.account_id == card_id
+    }
+    orphan_norms.discard("")
+    card_norms.discard("")
+    return len(orphan_norms & card_norms)
+
+
+def _assign_orphan_credit_accounts(
+    data: AppData, aliases: dict[str, str], by_mask: dict[str, str]
+) -> None:
+    checking = _checking_related_account_ids(data)
+    cached_ids = {t.account_id for t in data.transaction_cache if t.account_id}
+    for aid in cached_ids:
+        if aid in aliases or aid in checking:
+            continue
+        if not _account_looks_like_credit(data, aid):
+            continue
+        mask = data.plaid_account_masks.get(aid)
+        if mask and mask in by_mask:
+            aliases[aid] = by_mask[mask]
+            continue
+        best_card: str | None = None
+        best_score = 0
+        for card in data.credit_cards:
+            if not card.account_id:
+                continue
+            score = _merchant_overlap_score(data, aid, card.account_id)
+            if score > best_score:
+                best_score = score
+                best_card = card.account_id
+        if best_card and best_score >= 2:
+            aliases[aid] = best_card
 
 
 def credit_card_account_aliases(data: AppData) -> dict[str, str]:
@@ -28,10 +102,17 @@ def credit_card_account_aliases(data: AppData) -> dict[str, str]:
         if key:
             by_name[key] = c.account_id
 
+    for aid, mask in data.plaid_account_masks.items():
+        if mask and mask in by_mask and aid not in aliases:
+            aliases[aid] = by_mask[mask]
+
     def link(aid: str, mask: str | None, name: str, acct_type: str) -> None:
         if not aid or aid in aliases:
             return
         is_cr = acct_type == "credit" or data.plaid_account_types.get(aid) == "credit"
+        if mask and mask in by_mask:
+            aliases[aid] = by_mask[mask]
+            return
         if not is_cr:
             return
         if mask and mask in by_mask:
@@ -47,23 +128,87 @@ def credit_card_account_aliases(data: AppData) -> dict[str, str]:
                 return
 
     for la in data.plaid_linked_accounts:
-        link(la.account_id, la.mask, la.name, la.type or "")
-        if la.mask and la.mask in by_mask and la.account_id not in aliases:
-            aliases[la.account_id] = by_mask[la.mask]
+        mask = la.mask or data.plaid_account_masks.get(la.account_id)
+        name = la.name if la.name != "Account" else data.plaid_account_names.get(
+            la.account_id, la.name
+        )
+        link(la.account_id, mask, name or "", la.type or "")
+        if mask and mask in by_mask and la.account_id not in aliases:
+            aliases[la.account_id] = by_mask[mask]
 
     for aid, typ in list(data.plaid_account_types.items()):
         if typ != "credit" or aid in aliases:
             continue
-        prev = next(
-            (a for a in data.plaid_linked_accounts if a.account_id == aid), None
-        )
-        if prev:
-            link(aid, prev.mask, prev.name, "credit")
-        elif aid in {t.account_id for t in data.transaction_cache if t.account_id}:
-            # Cached spend on a credit id with no link row — keep as credit, not checking.
-            pass
+        mask = data.plaid_account_masks.get(aid)
+        name = data.plaid_account_names.get(aid, "")
+        link(aid, mask, name, "credit")
 
+    _assign_orphan_credit_accounts(data, aliases, by_mask)
     return aliases
+
+
+def spending_history_span_days(
+    data: AppData, account_ids: set[str], *, positive_only: bool = False
+) -> int:
+    dates: list[date] = []
+    for t in data.transaction_cache:
+        if not t.account_id or t.account_id not in account_ids:
+            continue
+        if positive_only and t.amount <= 0:
+            continue
+        pd = parse_plaid_date(t.date)
+        if pd:
+            dates.append(pd)
+    if len(dates) < 2:
+        return 0 if not dates else 0
+    return (max(dates) - min(dates)).days
+
+
+def credit_card_history_gap(data: AppData) -> dict[str, Any]:
+    """Compare checking vs card purchase depth for metrics / sync hints."""
+    from app.transaction_discovery import checking_transactions
+
+    checking_ids = {t.account_id for t in checking_transactions(data) if t.account_id}
+    aliases = credit_card_account_aliases(data)
+    card_purchase_ids = set(aliases)
+    chk_days = spending_history_span_days(data, checking_ids)
+    card_days = spending_history_span_days(
+        data, card_purchase_ids, positive_only=True
+    )
+    unmapped: list[dict[str, Any]] = []
+    checking = _checking_related_account_ids(data)
+    for aid in {t.account_id for t in data.transaction_cache if t.account_id}:
+        if aid in aliases or aid in checking:
+            continue
+        if _account_looks_like_credit(data, aid):
+            span = spending_history_span_days(data, {aid}, positive_only=True)
+            unmapped.append(
+                {
+                    "account_id": aid,
+                    "mask": data.plaid_account_masks.get(aid),
+                    "txs": sum(1 for t in data.transaction_cache if t.account_id == aid),
+                    "span_days": span,
+                }
+            )
+    return {
+        "checking_span_days": chk_days,
+        "card_span_days": card_days,
+        "gap_days": max(0, chk_days - card_days),
+        "unmapped_credit_like_accounts": unmapped,
+    }
+
+
+def needs_transaction_history_backfill(data: AppData) -> bool:
+    gap = credit_card_history_gap(data)
+    if gap["gap_days"] < 60:
+        return False
+    if gap["checking_span_days"] < 120:
+        return False
+    card_days = gap["card_span_days"]
+    for u in gap["unmapped_credit_like_accounts"]:
+        if u.get("span_days", 0) > card_days + 30:
+            return False
+    return card_days < gap["checking_span_days"] - 45
 
 
 def is_linked_credit_card(data: AppData, account_id: str | None) -> bool:

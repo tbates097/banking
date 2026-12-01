@@ -187,3 +187,30 @@ def test_metrics_includes_legacy_plaid_credit_account_ids():
     by = {m["month"]: m for m in payload["months"]}
     assert by[mk_old]["by_card"]["cc_new"] == 200
     assert by[mk_new]["by_card"]["cc_new"] == 50
+
+
+def test_metrics_maps_orphan_credit_by_mask_registry_and_negative_amounts():
+    today = date.today()
+    old = (today.replace(day=1) - timedelta(days=200)).replace(day=3)
+    data = AppData(
+        credit_cards=[
+            CreditCardAccount(
+                account_id="cc_new",
+                name="Savor",
+                mask="6698",
+                pay_priority=0,
+                source="plaid",
+            ),
+        ],
+        plaid_account_masks={"cc_old": "6698", "cc_new": "6698"},
+        plaid_account_types={"cc_old": "credit", "cc_new": "credit"},
+        transactions_lookback_days=730,
+    )
+    data.transaction_cache = [
+        _tx("1", old, -45.5, "cc_old", "Walmart"),
+        _tx("2", today.replace(day=9), 12, "cc_new", "Cafe"),
+    ]
+    payload = spending_metrics_payload(data, include_transactions=False)
+    mk_old = old.strftime("%Y-%m")
+    by = {m["month"]: m for m in payload["months"]}
+    assert by[mk_old]["by_card"]["cc_new"] == 45.5

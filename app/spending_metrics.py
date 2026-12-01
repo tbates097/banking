@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 from app.models import AppData, TransactionSnapshot
 from app.stream_review import normalize_merchant, parse_plaid_date
-from app.account_reconcile import credit_card_account_aliases
+from app.account_reconcile import credit_card_account_aliases, credit_card_history_gap
 from app.transaction_discovery import (
     checking_transactions,
     credit_card_account_ids,
@@ -142,11 +142,37 @@ def _canonical_card_id(data: AppData, account_id: str | None) -> str | None:
     return credit_card_account_aliases(data).get(account_id)
 
 
-def _eligible_card_spend(tx: TransactionSnapshot, data: AppData) -> str | None:
-    """Return canonical planner card id when tx is a card purchase."""
-    if tx.pending or tx.amount <= 0:
+def _is_card_account_payment(tx: TransactionSnapshot) -> bool:
+    if tx.amount >= 0:
+        return False
+    blob = _pfc_tokens(tx.pfc_primary, tx.pfc_detailed)
+    if "LOAN_PAYMENTS" in blob or "CREDIT_CARD" in blob:
+        return True
+    label = (tx.merchant_name or tx.name or "").lower()
+    return any(w in label for w in ("payment", "autopay", "pymt", "thank you"))
+
+
+def _card_purchase_amount(tx: TransactionSnapshot) -> float | None:
+    if tx.pending:
         return None
-    return _canonical_card_id(data, tx.account_id)
+    if tx.amount > 0:
+        return float(tx.amount)
+    if tx.amount < 0 and not _is_card_account_payment(tx):
+        return abs(float(tx.amount))
+    return None
+
+
+def _eligible_card_spend(
+    tx: TransactionSnapshot, data: AppData
+) -> tuple[str, float] | None:
+    """Return (canonical planner card id, purchase amount) when tx is a card purchase."""
+    cid = _canonical_card_id(data, tx.account_id)
+    if not cid:
+        return None
+    amt = _card_purchase_amount(tx)
+    if amt is None:
+        return None
+    return cid, amt
 
 
 def _eligible_checking_spend(tx: TransactionSnapshot, data: AppData) -> bool:
@@ -184,11 +210,16 @@ def enriched_spending_rows(data: AppData) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for tx in data.transaction_cache:
         source: SpendSource | None = None
-        card_id = _eligible_card_spend(tx, data)
-        if card_id:
+        card_hit = _eligible_card_spend(tx, data)
+        purchase_amt = None
+        if card_hit:
             source = "credit_card"
+            card_id, purchase_amt = card_hit
         elif tx.account_id in checking_ids and _eligible_checking_spend(tx, data):
             source = "checking"
+            card_id = None
+        else:
+            card_id = None
         if not source:
             continue
         cat_id, cat_label, needs_review = resolve_spending_category(data, tx)
@@ -197,12 +228,13 @@ def enriched_spending_rows(data: AppData) -> list[dict[str, Any]]:
         acct_label = labels.get(acct_id or "", "Checking")
         if source == "checking":
             acct_label = "Checking"
+        row_amt = purchase_amt if purchase_amt is not None else tx.amount
         rows.append(
             {
                 "transaction_id": tx.transaction_id,
                 "date": tx.date,
                 "month": _month_key(tx.date),
-                "amount": round(tx.amount, 2),
+                "amount": round(float(row_amt), 2),
                 "merchant_name": (tx.merchant_name or tx.name or "Unknown").strip(),
                 "norm": norm,
                 "account_id": acct_id,
@@ -377,6 +409,7 @@ def spending_metrics_payload(
             }
             for cid, amt in sorted(cat_focus.items(), key=lambda x: -x[1])
         ],
+        "card_history": credit_card_history_gap(data),
     }
     if include_transactions:
         payload["transactions"] = spending_table_items(

@@ -161,6 +161,8 @@ class AppData(BaseModel):
     plaid_account_types: dict[str, Literal["depository", "credit"]] = Field(
         default_factory=dict
     )
+    plaid_account_masks: dict[str, str] = Field(default_factory=dict)
+    plaid_account_names: dict[str, str] = Field(default_factory=dict)
     plaid_linked_accounts: list[PlaidLinkedAccount] = Field(default_factory=list)
     last_plaid_sync_at: str | None = None
     bill_label_account_ids: list[str] = Field(default_factory=list)

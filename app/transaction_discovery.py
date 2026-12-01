@@ -306,18 +306,8 @@ def sync_transactions(
     data: AppData,
     item: PlaidItemRecord | None = None,
 ) -> tuple[AppData, list[str]]:
+    """Pull the full lookback window from Plaid each sync, then keep a local cache."""
     warnings: list[str] = []
-    cursor: str | None = (
-        item.plaid_transactions_cursor if item else data.plaid_transactions_cursor
-    )
-    if not data.transaction_cache and cursor:
-        log.info("Clearing Plaid sync cursor because transaction cache is empty")
-        if item:
-            item.plaid_transactions_cursor = None
-        else:
-            data.plaid_transactions_cursor = None
-        cursor = None
-
     by_id = {t.transaction_id: t for t in data.transaction_cache}
     added_total = 0
     last_status: str | None = None
@@ -327,27 +317,16 @@ def sync_transactions(
         access,
         data,
         by_id,
-        cursor=cursor,
-        with_days_requested=not cursor,
+        cursor=None,
+        with_days_requested=True,
     )
     added_total += n
     if not ok:
         warnings.append(
             "Transaction history sync failed; using cached transactions."
         )
-
-    if added_total == 0 and not by_id:
-        warnings.append("Retrying transaction sync from scratch (reset cursor).")
-        cursor = None
-        cursor, n, last_status, ok = _run_transactions_sync_pass(
-            client,
-            access,
-            data,
-            by_id,
-            cursor=None,
-            with_days_requested=True,
-        )
-        added_total += n
+    elif added_total == 0 and not by_id:
+        warnings.append("No transactions returned — wait and Sync again if Plaid is still loading.")
 
     if cursor:
         if item:

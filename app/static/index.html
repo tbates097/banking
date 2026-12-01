@@ -1327,7 +1327,17 @@ async function loadSpendingMetrics() {
     populateMetricsFilters();
     metricsTableVisible();
     renderSpendingMetrics();
-    if (st) st.textContent = '';
+    if (st) {
+      const g = spendingMetrics?.card_history;
+      let hint = '';
+      if (g && g.gap_days >= 60 && g.checking_span_days > 120) {
+        hint = ` Card history ~${Math.round(g.card_span_days / 30)} mo vs checking ~${Math.round(g.checking_span_days / 30)} mo — run Sync (watch yellow banner for a full-history refetch).`;
+        if (g.unmapped_credit_like_accounts?.length) {
+          hint += ` Found ${g.unmapped_credit_like_accounts.length} unmapped credit account(s) in cache.`;
+        }
+      }
+      st.textContent = hint;
+    }
   } catch (e) {
     if (st) st.textContent = e.message || 'Failed to load metrics';
   }
@@ -1806,6 +1816,7 @@ async function syncBank() {
     renderTransactionReview();
     renderReview(); renderBillsUi(); renderCreditCards();
     let status = 'Sync complete.';
+    if (res.warnings?.length) status += ' See banner for details.';
     if (res.plan_error) status += ' Plan pending: ' + res.plan_error;
     else if (res.plan) {
       renderPlan(res.plan);

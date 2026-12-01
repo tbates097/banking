@@ -97,6 +97,9 @@ def normalize_app_data(data: AppData) -> AppData:
     from app.account_reconcile import heal_plaid_account_types, is_linked_credit_card
 
     heal_plaid_account_types(data)
+    from app.plaid_accounts import remember_plaid_account_metadata
+
+    remember_plaid_account_metadata(data)
     if data.transaction_import_account_ids:
         data.transaction_import_account_ids = [
             i
