@@ -138,6 +138,8 @@ def transaction_review_window(data: AppData) -> tuple[date, date]:
 
 
 def transaction_review_items(data: AppData) -> list[dict[str, Any]]:
+    from app.bill_list import merchant_on_bill_list
+
     start, end = transaction_review_window(data)
     out: list[dict[str, Any]] = []
     for t in bill_review_transactions(data):
@@ -154,6 +156,13 @@ def transaction_review_items(data: AppData) -> list[dict[str, Any]]:
             "inflow" if t.amount < 0 else "outflow"
         )
         stored = data.merchant_roles.get(norm) if norm else None
+        if data.bill_setup_complete:
+            if merchant_on_bill_list(data, norm, label):
+                continue
+            if stored in ("bill", "income", "not_recurring"):
+                continue
+            if stored is not None:
+                continue
         acct = t.account_id or data.checking_account_id
         out.append(
             {

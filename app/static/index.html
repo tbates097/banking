@@ -53,6 +53,11 @@
   .cat-bar-fill { height: 100%; background: var(--good); opacity: 0.7; }
   .metrics-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; font-size: 12px; }
   .metrics-controls label { color: var(--dim); display: flex; align-items: center; gap: 6px; }
+  .line-chart { width: 100%; height: 180px; margin-top: 8px; }
+  .line-chart text { fill: var(--dim); font-size: 9px; font-family: var(--font); }
+  .line-chart .ma-line { stroke: var(--mute); stroke-width: 1.5; fill: none; stroke-dasharray: 4 3; }
+  .line-chart .spend-line { stroke: var(--good); stroke-width: 2; fill: none; }
+  .line-chart .spend-fill { fill: var(--good); opacity: 0.08; }
   .chart-monthly { display: flex; align-items: flex-end; gap: 4px; height: 140px; margin-top: 10px; overflow-x: auto; padding-bottom: 4px; }
   .chart-monthly-col { flex: 0 0 auto; width: 28px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
   .chart-monthly-bar { width: 100%; min-height: 2px; background: var(--good); border-radius: 2px 2px 0 0; opacity: 0.85; }
@@ -254,6 +259,8 @@
   .review-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
   #review-wrap { display: none; }
   #review-wrap.open { display: block; }
+  #review-body { display: none; margin-top: 8px; }
+  #review-body.open { display: block; }
 
   .banner-warn {
     grid-column: 1 / -1;
@@ -550,6 +557,7 @@
         <button class="btn btn-sm" type="button" onclick="addManualBill()">+ Bill</button>
       </div>
       <label class="audit-toggle"><input type="checkbox" id="show-all-streams" onchange="renderBillsUi()"> Show all synced streams (audit)</label>
+      <div class="bill-row hint" style="margin-bottom:4px;font-size:10px;text-transform:uppercase;letter-spacing:.06em;"><div>Day</div><div>Description</div><div>Amount</div><div></div></div>
       <div id="bills-list"></div>
     </article>
 
@@ -579,12 +587,19 @@
     </article>
 
     <div class="span-2" id="review-wrap">
-      <div class="note-caption" style="margin-bottom:8px;">Review queue</div>
-      <p class="hint" style="margin-top:0;">New recurring items suggested after setup — confirm or skip. Use Reset bill setup to rebuild from scratch.</p>
-      <div id="review-diagnostics" class="hint" style="margin-bottom:8px;"></div>
-      <div id="transaction-review-list"></div>
-      <div class="feed-divider" style="margin:12px 0 8px;">Recurring streams (from bank)</div>
-      <div id="review-list"></div>
+      <div class="note-head" style="margin-bottom:0;">
+        <div>
+          <div class="note-caption">Review queue</div>
+          <p class="hint" style="margin:4px 0 0;" id="review-summary">Payees not already on your bill list.</p>
+        </div>
+        <button type="button" class="btn btn-sm" id="btn-review-toggle" onclick="toggleReviewBody()">Show</button>
+      </div>
+      <div id="review-body">
+        <div id="review-diagnostics" class="hint" style="margin:8px 0;"></div>
+        <div id="transaction-review-list"></div>
+        <div class="feed-divider" style="margin:12px 0 8px;">Recurring streams (from bank)</div>
+        <div id="review-list"></div>
+      </div>
     </div>
 
     <div id="results-zone"></div>
@@ -598,8 +613,8 @@
       <span id="metrics-status" class="hint"></span>
     </div>
     <div class="metrics-controls">
-      <label>Month <select id="metrics-month-pick" onchange="onMetricsFilterChange()"></select></label>
-      <label>Account <select id="metrics-account-pick" onchange="onMetricsFilterChange()"></select></label>
+      <label>Through month <select id="metrics-month-pick" onchange="onMetricsFilterChange()"></select></label>
+      <label>Series <select id="metrics-account-pick" onchange="onMetricsFilterChange()"></select></label>
       <label><input type="checkbox" id="metrics-show-table" onchange="toggleMetricsTable()"> Show data table</label>
     </div>
     <article class="note span-2" style="margin-bottom:12px;">
@@ -610,12 +625,11 @@
       <p class="hint" id="metrics-scope-hint" style="margin:0;">Card purchases plus discretionary checking (bills and card payments excluded). History up to 24 months — run <strong>Sync</strong> after an update to backfill.</p>
     </article>
     <article class="note span-2" style="margin-bottom:12px;">
-      <div class="note-caption">Monthly spend</div>
-      <div id="metrics-monthly-chart"></div>
-      <div id="metrics-card-chart"></div>
+      <div class="note-caption">Spend trend (3-mo moving average)</div>
+      <div id="metrics-line-chart"></div>
     </article>
     <article class="note span-2" style="margin-bottom:12px;">
-      <div class="note-caption">Spend by category</div>
+      <div class="note-caption">Spend by category (selected month)</div>
       <div id="metrics-categories-wrap"></div>
     </article>
     <article class="note span-2" id="metrics-table-card" style="display:none;margin-bottom:12px;">
@@ -865,6 +879,7 @@ async function loadState() {
       linkedAccounts = tr.linked_accounts || linkedAccounts;
       renderLinkedAccountsPanels();
       renderTransactionReview();
+      initReviewCollapse();
     } catch (e) {}
   }
 }
@@ -922,7 +937,39 @@ function updateReviewBanner(n) {
 
 function openReview() {
   document.getElementById('review-wrap').classList.add('open');
+  const body = document.getElementById('review-body');
+  if (body) body.classList.add('open');
+  syncReviewToggleLabel();
   document.getElementById('review-wrap').scrollIntoView({ behavior: 'smooth' });
+}
+
+function toggleReviewBody() {
+  const body = document.getElementById('review-body');
+  if (!body) return;
+  body.classList.toggle('open');
+  try {
+    sessionStorage.setItem('review_body_open', body.classList.contains('open') ? '1' : '0');
+  } catch (e) {}
+  syncReviewToggleLabel();
+}
+
+function syncReviewToggleLabel() {
+  const btn = document.getElementById('btn-review-toggle');
+  const body = document.getElementById('review-body');
+  if (!btn || !body) return;
+  btn.textContent = body.classList.contains('open') ? 'Hide' : 'Show';
+}
+
+function initReviewCollapse() {
+  const body = document.getElementById('review-body');
+  if (!body) return;
+  let open = !state.bill_setup_complete;
+  try {
+    const saved = sessionStorage.getItem('review_body_open');
+    if (saved !== null) open = saved === '1';
+  } catch (e) {}
+  body.classList.toggle('open', open);
+  syncReviewToggleLabel();
 }
 
 function accountLabelForReview(accountId, serverLabel) {
@@ -1125,34 +1172,33 @@ function renderReviewDiagnostics() {
 
 function renderTransactionReview() {
   const el = document.getElementById('transaction-review-list');
+  const summary = document.getElementById('review-summary');
   if (!el) return;
   renderReviewDiagnostics();
   const rows = transactionReview || [];
+  if (summary) {
+    summary.textContent = rows.length
+      ? `${rows.length} new payee${rows.length === 1 ? '' : 's'} not on your bill list — label as bill, income, or skip.`
+      : 'No new payees to review — your bill list is up to date.';
+  }
   if (!rows.length) {
-    el.innerHTML = '<p class="hint">No checking transactions in this window — run Sync after connecting your bank.</p>';
+    el.innerHTML = '<p class="hint">Nothing new to classify. Edit bills above or run Sync after new activity.</p>';
     return;
   }
-  el.innerHTML = rows.map((t, i) => `
-    <div class="review-note ${t.needs_review ? '' : 'updated'}" style="${t.needs_review ? '' : 'opacity:0.85;'}">
+  el.innerHTML = rows.map((t) => `
+    <div class="review-note">
       <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
         <strong>${esc(t.display_name)}</strong>
         <span class="hint">${ds(t.date)} · ${t.direction === 'inflow' ? fs(t.amount) : '-' + f(t.amount)}</span>
       </div>
       <span class="tag">${t.direction}</span>
       <span class="tag">${esc(accountLabelForReview(t.account_id, t.account_label))}</span>
-      ${t.merchant_role ? `<span class="tag">saved: ${esc(t.merchant_role)}</span>` : ''}
       <div class="review-actions">
-        <button class="btn btn-sm" onclick="classifyTxn(${i},'bill')">Bill</button>
-        <button class="btn btn-sm" onclick="classifyTxn(${i},'income')">Income</button>
-        <button class="btn btn-sm" onclick="classifyTxn(${i},'not_recurring')">Skip</button>
+        <button class="btn btn-sm" onclick='classifyMerchant(${JSON.stringify(t.norm)}, "bill")'>Bill</button>
+        <button class="btn btn-sm" onclick='classifyMerchant(${JSON.stringify(t.norm)}, "income")'>Income</button>
+        <button class="btn btn-sm" onclick='classifyMerchant(${JSON.stringify(t.norm)}, "not_recurring")'>Skip</button>
       </div>
     </div>`).join('');
-}
-
-function classifyTxn(i, role) {
-  const t = (transactionReview || [])[i];
-  if (!t) return;
-  classifyMerchant(t.norm, role);
 }
 
 async function classifyMerchant(norm, role) {
@@ -1312,45 +1358,51 @@ function populateMetricsFilters() {
   }
 }
 
-function renderMonthlySpendChart(m) {
-  const el = document.getElementById('metrics-monthly-chart');
-  if (!el) return;
-  const rows = [...(m.months || [])].sort((a, b) => a.month.localeCompare(b.month));
-  if (!rows.length) {
-    el.innerHTML = '<p class="hint">No spending in cache yet. Connect bank and Sync.</p>';
-    return;
-  }
-  const max = Math.max(...rows.map(r => r.aggregate), 1);
-  el.innerHTML = `<div class="chart-monthly">${rows.map(r => {
-    const h = Math.max(2, Math.round((r.aggregate / max) * 120));
-    return `<div class="chart-monthly-col" title="${monthLabel(r.month)}: ${f(r.aggregate)}">
-      <div class="chart-monthly-bar" style="height:${h}px"></div>
-      <span class="chart-monthly-lbl">${monthLabel(r.month)}</span>
-    </div>`;
-  }).join('')}</div>`;
+function movingAverage(vals, w) {
+  return vals.map((_, i) => {
+    const slice = vals.slice(Math.max(0, i - w + 1), i + 1);
+    return slice.reduce((a, b) => a + b, 0) / slice.length;
+  });
 }
 
-function renderCardSpendChart(m) {
-  const el = document.getElementById('metrics-card-chart');
+function renderSpendLineChart(m) {
+  const el = document.getElementById('metrics-line-chart');
   if (!el) return;
-  const cards = m.cards || [];
-  const rows = [...(m.months || [])].sort((a, b) => a.month.localeCompare(b.month));
-  if (!rows.length || !cards.length) {
-    el.innerHTML = '';
+  const series = m.spend_series || [];
+  if (series.length < 2) {
+    el.innerHTML = '<p class="hint">Need more months of data — Sync to backfill history.</p>';
     return;
   }
-  const max = Math.max(...rows.flatMap(r => cards.map(c => (r.by_card || {})[c.account_id] || 0)), 1);
-  const legend = cards.map((c, i) =>
-    `<span><i style="background:${CHART_CARD_COLORS[i % CHART_CARD_COLORS.length]}"></i>${esc(c.label)}</span>`
-  ).join('');
-  el.innerHTML = `<div class="chart-legend">${legend}</div><div class="chart-monthly">${rows.map(r => {
-    const segs = cards.map((c, i) => {
-      const amt = (r.by_card || {})[c.account_id] || 0;
-      const h = Math.max(amt > 0 ? 2 : 0, Math.round((amt / max) * 100));
-      return `<div class="chart-monthly-bar" style="height:${h}px;background:${CHART_CARD_COLORS[i % CHART_CARD_COLORS.length]};opacity:0.9"></div>`;
-    }).join('');
-    return `<div class="chart-monthly-col" title="${monthLabel(r.month)}">${segs}<span class="chart-monthly-lbl">${monthLabel(r.month)}</span></div>`;
-  }).join('')}</div>`;
+  const amounts = series.map(p => p.amount);
+  const ma = movingAverage(amounts, 3);
+  const w = 640, h = 160, pad = { l: 48, r: 12, t: 12, b: 28 };
+  const innerW = w - pad.l - pad.r;
+  const innerH = h - pad.t - pad.b;
+  const maxY = Math.max(...amounts, ...ma, 1);
+  const pts = amounts.map((v, i) => {
+    const x = pad.l + (i / Math.max(amounts.length - 1, 1)) * innerW;
+    const y = pad.t + innerH - (v / maxY) * innerH;
+    return `${x},${y}`;
+  }).join(' ');
+  const maPts = ma.map((v, i) => {
+    const x = pad.l + (i / Math.max(ma.length - 1, 1)) * innerW;
+    const y = pad.t + innerH - (v / maxY) * innerH;
+    return `${x},${y}`;
+  }).join(' ');
+  const area = `${pad.l},${pad.t + innerH} ${pts} ${pad.l + innerW},${pad.t + innerH}`;
+  const labels = series.map((p, i) => {
+    if (i % Math.ceil(series.length / 6) !== 0 && i !== series.length - 1) return '';
+    const x = pad.l + (i / Math.max(series.length - 1, 1)) * innerW;
+    return `<text x="${x}" y="${h - 6}" text-anchor="middle">${esc(monthLabel(p.month).replace(/ .*/, ''))}</text>`;
+  }).join('');
+  const acct = m.chart_account_id === 'checking' ? 'Checking' : (m.chart_account_id ? 'Card' : 'All');
+  el.innerHTML = `<p class="hint" style="margin:0 0 4px;">${esc(acct)} · through ${monthLabel(m.chart_through_month || m.focus_month)} · green = monthly, dashed = 3-mo avg</p>
+    <svg class="line-chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+      <polygon class="spend-fill" points="${area}"></polygon>
+      <polyline class="spend-line" points="${pts}"></polyline>
+      <polyline class="ma-line" points="${maPts}"></polyline>
+      ${labels}
+    </svg>`;
 }
 
 function categorySelectHtml(norm, currentId, options) {
@@ -1367,19 +1419,14 @@ function renderSpendingMetrics() {
   const tableWrap = document.getElementById('metrics-table-wrap');
   if (!m || !head) return;
 
-  const agg = m.current_month_aggregate ?? 0;
-  const chips = (m.cards || []).map(c => {
-    const amt = (m.current_month_by_card || {})[c.account_id] || 0;
-    return `<span class="metrics-chip">${esc(c.label)} · ${f(amt)}</span>`;
-  }).join('');
-  head.innerHTML = `<span class="big-amt">${f(agg)}</span> ${chips || '<span class="hint">No linked cards — connect and sync.</span>'}`;
+  const pickMonth = m.focus_month || metricsChartMonth || m.current_month;
+  const agg = m.focus_month_aggregate ?? m.current_month_aggregate ?? 0;
+  const isMtd = pickMonth === m.current_month;
+  head.innerHTML = `<span class="big-amt">${f(agg)}</span> <span class="hint">${isMtd ? 'month to date' : monthLabel(pickMonth)}</span>`;
 
-  renderMonthlySpendChart(m);
-  renderCardSpendChart(m);
+  renderSpendLineChart(m);
 
-  const pickMonth = metricsChartMonth || m.current_month;
-  const monthRow = (m.months || []).find(x => x.month === pickMonth);
-  const catRows = monthRow?.by_category || [];
+  const catRows = m.focus_month_categories || [];
   const maxCat = catRows.length ? Math.max(...catRows.map(c => c.amount)) : 1;
   if (!catRows.length) {
     cats.innerHTML = `<p class="hint">No spend in ${monthLabel(pickMonth)} for this filter.</p>`;
@@ -1457,17 +1504,66 @@ async function ack(id) {
   renderReview();
 }
 
+function streamBillDay(s) {
+  const nd = (s.override && s.override.next_date) || s.next_date || s.last_date;
+  if (!nd) return 1;
+  return parseInt(String(nd).slice(8, 10), 10) || 1;
+}
+
+function streamBillAmt(s) {
+  if (s.override && s.override.amount != null) return s.override.amount;
+  return s.amount;
+}
+
+function streamBillRow(s) {
+  const sid = esc(s.stream_id);
+  const day = streamBillDay(s);
+  const amt = streamBillAmt(s);
+  const desc = s.merchant_name || s.description || '';
+  return `<div class="bill-row">
+    <input type="number" min="1" max="31" value="${day}" onchange="patchStreamBill('${sid}', 'day', +this.value)">
+    <input type="text" value="${esc(desc)}" disabled title="Name from bank stream">
+    <input type="number" min="0" step="0.01" value="${amt}" onchange="patchStreamBill('${sid}', 'amount', +this.value)">
+    <span class="tag tag-plaid">bank</span>
+  </div>`;
+}
+
+async function patchStreamBill(streamId, field, value) {
+  const body = { override: {} };
+  if (field === 'amount') body.override.amount = value;
+  if (field === 'day') {
+    const today = new Date();
+    let y = today.getFullYear();
+    let mo = today.getMonth() + 1;
+    let d = Math.min(28, Math.max(1, value));
+    let candidate = new Date(y, mo - 1, d);
+    if (candidate < today) {
+      mo += 1;
+      if (mo > 12) { mo = 1; y += 1; }
+      candidate = new Date(y, mo - 1, d);
+    }
+    body.override.next_date = candidate.toISOString().slice(0, 10);
+    body.override.cadence = 'monthly';
+  }
+  const res = await api(`/api/streams/${encodeURIComponent(streamId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  });
+  if (res.stream) streamsMap[streamId] = res.stream;
+  renderBillsUi();
+  await saveState();
+}
+
 function renderBillsUi() {
   const showAll = document.getElementById('show-all-streams').checked;
-  const confirmed = streamList().filter(s => s.role === 'bill' && s.review_status === 'confirmed');
+  const confirmed = streamList().filter(s => s.role === 'bill' && (s.review_status === 'confirmed' || s.user_confirmed));
   const rows = [...manualBills.map((b,i) => ({ kind:'manual', i, b }))];
   for (const s of confirmed) {
-    const day = s.next_date ? (s.next_date+'').slice(8,10).replace(/^0/,'') : 1;
-    rows.push({ kind:'stream', s, day: parseInt(day)||1, desc: s.merchant_name||s.description, amt: s.amount });
+    rows.push({ kind:'stream', s });
   }
   if (showAll) {
     for (const s of streamList()) {
-      if (s.role === 'bill' && s.review_status === 'confirmed') continue;
+      if (s.role === 'bill' && (s.review_status === 'confirmed' || s.user_confirmed)) continue;
       rows.push({ kind:'audit', s, day: '—', desc: `[${s.role}/${s.review_status}] ${s.merchant_name||s.description}`, amt: s.amount });
     }
   }
@@ -1478,7 +1574,7 @@ function renderBillsUi() {
   document.getElementById('bills-list').innerHTML = rows.map(r => {
     if (r.kind === 'manual') return manualRow(r.i, r.b);
     if (r.kind === 'audit') return `<div class="bill-row hint"><div>—</div><div>${esc(r.desc)}</div><div>${f(r.amt)}</div><div></div></div>`;
-    return `<div class="bill-row"><div>${r.day}</div><div>${esc(r.desc)} <span class="tag tag-plaid">bank</span></div><div>${f(r.amt)}</div><div></div></div>`;
+    return streamBillRow(r.s);
   }).join('');
 }
 

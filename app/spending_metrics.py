@@ -315,7 +315,35 @@ def spending_metrics_payload(
         for cid in cc_ids
     }
 
+    def series_amount(mk: str) -> float:
+        if not table_account_id:
+            return by_month_aggregate[mk]
+        if table_account_id == "checking":
+            return by_month_checking[mk]
+        return by_month_card[mk].get(table_account_id, 0.0)
+
+    through = table_month or latest_month or current_month
+    series_months = [m for m in months_chrono if m <= through]
+    spend_series = [
+        {"month": mk, "amount": round(series_amount(mk), 2)} for mk in series_months
+    ]
+
     tx_month = table_month or current_month
+    cat_focus: dict[str, float] = defaultdict(float)
+    for r in rows:
+        if r.get("month") != tx_month:
+            continue
+        pd = parse_plaid_date(r["date"])
+        if not pd or pd < cutoff:
+            continue
+        if table_account_id == "checking":
+            if r.get("source") != "checking":
+                continue
+        elif table_account_id:
+            if r.get("account_id") != table_account_id:
+                continue
+        cat_focus[r["category_id"]] += float(r["amount"])
+
     payload: dict[str, Any] = {
         "current_month": current_month,
         "current_month_aggregate": cur_agg,
@@ -329,6 +357,21 @@ def spending_metrics_payload(
         "lookback_days": data.transactions_lookback_days,
         "earliest_month": earliest_month,
         "latest_month": latest_month,
+        "chart_through_month": through,
+        "chart_account_id": table_account_id or "",
+        "spend_series": spend_series,
+        "focus_month": tx_month,
+        "focus_month_aggregate": round(
+            series_amount(tx_month) if tx_month in by_month_aggregate else 0, 2
+        ),
+        "focus_month_categories": [
+            {
+                "category_id": cid,
+                "label": category_label(cid),
+                "amount": round(amt, 2),
+            }
+            for cid, amt in sorted(cat_focus.items(), key=lambda x: -x[1])
+        ],
     }
     if include_transactions:
         payload["transactions"] = spending_table_items(
