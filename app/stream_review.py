@@ -135,7 +135,12 @@ def merge_stream(
             merged.next_date = merged.override.next_date
         if merged.override.cadence is None:
             merged.frequency = inc.frequency
-        if not merged.user_confirmed and merged.review_status == "confirmed":
+        bill_table_locked = merged.override.schedule_locked or merged.override.amount is not None
+        if (
+            not merged.user_confirmed
+            and not bill_table_locked
+            and merged.review_status == "confirmed"
+        ):
             if merged.role in ("bill", "income", "not_recurring"):
                 merged.suggested_role = merged.suggested_role or merged.role  # type: ignore[assignment]
                 merged.role = "unclassified"
@@ -226,6 +231,8 @@ def reopen_auto_classifications(data: AppData) -> None:
     """Undo confirmed roles that were never explicitly confirmed by the user."""
     for s in data.streams.values():
         if s.user_confirmed or s.role == "ignored":
+            continue
+        if s.override.schedule_locked or s.override.amount is not None:
             continue
         if s.review_status != "confirmed":
             continue
@@ -341,12 +348,19 @@ def apply_stream_patch(
         rec.override.acknowledged_update = True
     ov = body.get("override") or {}
     if ov:
+        touched = False
         if "amount" in ov:
             rec.override.amount = ov["amount"]
+            touched = True
         if "next_date" in ov and ov["next_date"]:
             rec.override.next_date = parse_plaid_date(ov["next_date"])
+            touched = True
         if "cadence" in ov and ov["cadence"]:
             rec.override.cadence = ov["cadence"]
+            touched = True
+        if touched:
+            rec.override.schedule_locked = True
+            rec.user_confirmed = True
     if body.get("block_merchant"):
         norm = normalize_merchant(rec.merchant_name or rec.description)
         if norm and norm not in data.merchant_blocklist:

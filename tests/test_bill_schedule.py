@@ -55,3 +55,70 @@ def test_refresh_updates_manual_bill_day():
     data, hints = refresh_bill_days_from_transactions(data)
     assert data.manual_bills[0].day == 1
     assert hints
+
+
+def test_manual_bill_day_locked_skips_inference():
+    months = [date(2025, m, 1) for m in (8, 9, 10, 11)]
+    txs = [
+        TransactionSnapshot(
+            transaction_id=f"t{i}",
+            date=dt.isoformat(),
+            amount=860.0,
+            merchant_name="PENNYMAC",
+            name="PENNYMAC",
+            account_id="chk",
+        )
+        for i, dt in enumerate(months)
+    ]
+    data = AppData(
+        checking_account_id="chk",
+        transaction_import_account_ids=["chk"],
+        manual_bills=[
+            ManualBill(id="m1", desc="Pennymac", amt=859.7, day=15, day_locked=True),
+        ],
+    )
+    data.transaction_cache = txs
+    data, hints = refresh_bill_days_from_transactions(data)
+    assert data.manual_bills[0].day == 15
+    assert not hints
+
+
+def test_refresh_skips_schedule_locked_stream():
+    from app.models import StreamOverride, StreamRecord
+
+    months = [date(2025, m, 1) for m in (8, 9, 10, 11)]
+    txs = [
+        TransactionSnapshot(
+            transaction_id=f"t{i}",
+            date=dt.isoformat(),
+            amount=15.0,
+            merchant_name="NETFLIX",
+            name="NETFLIX",
+            account_id="chk",
+        )
+        for i, dt in enumerate(months)
+    ]
+    user_day = date(2025, 12, 20)
+    data = AppData(
+        checking_account_id="chk",
+        transaction_import_account_ids=["chk"],
+        streams={
+            "s1": StreamRecord(
+                stream_id="s1",
+                direction="outflow",
+                merchant_name="Netflix",
+                description="NETFLIX",
+                amount=15,
+                frequency="monthly",
+                role="bill",
+                override=StreamOverride(
+                    next_date=user_day,
+                    cadence="monthly",
+                    schedule_locked=True,
+                ),
+            )
+        },
+    )
+    data.transaction_cache = txs
+    data, _ = refresh_bill_days_from_transactions(data)
+    assert data.streams["s1"].override.next_date == user_day

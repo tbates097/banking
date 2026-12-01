@@ -22,6 +22,7 @@ class StreamOverride(BaseModel):
     next_date: date | None = None
     cadence: Cadence | None = None
     acknowledged_update: bool = True
+    schedule_locked: bool = False
 
 
 class StreamRecord(BaseModel):

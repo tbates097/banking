@@ -1,6 +1,6 @@
 from datetime import date
 
-from app.models import AppData, CreditCardAccount, StreamRecord
+from app.models import AppData, CreditCardAccount, StreamOverride, StreamRecord
 
 from app.stream_review import (
     apply_stream_patch,
@@ -200,6 +200,66 @@ def test_merge_assigns_blocklisted():
     assert data.streams["n1"].suggested_role == "not_recurring"
     assert data.streams["n1"].role == "unclassified"
     assert data.streams["n1"].needs_review is True
+
+
+def test_patch_override_locks_schedule_and_survives_reopen():
+    data = AppData()
+    data.streams["x"] = StreamRecord(
+        stream_id="x",
+        direction="outflow",
+        merchant_name="ACME Electric",
+        description="ACME",
+        amount=90,
+        frequency="monthly",
+        role="bill",
+        review_status="confirmed",
+        next_date=date(2025, 1, 1),
+        user_confirmed=False,
+    )
+    apply_stream_patch(
+        data,
+        "x",
+        {"override": {"amount": 75.0, "next_date": "2025-03-12", "cadence": "monthly"}},
+    )
+    s = data.streams["x"]
+    assert s.override.schedule_locked is True
+    assert s.user_confirmed is True
+    assert s.override.amount == 75.0
+    assert s.override.next_date == date(2025, 3, 12)
+    reopen_auto_classifications(data)
+    assert data.streams["x"].role == "bill"
+
+
+def test_merge_keeps_confirmed_bill_when_schedule_locked():
+    data = AppData(bill_setup_complete=True)
+    data.streams["b1"] = StreamRecord(
+        stream_id="b1",
+        direction="outflow",
+        merchant_name="ACME",
+        description="ACME",
+        amount=100,
+        frequency="monthly",
+        role="bill",
+        review_status="confirmed",
+        user_confirmed=False,
+        override=StreamOverride(amount=88.0, schedule_locked=True),
+    )
+    raw = {
+        "stream_id": "b1",
+        "merchant_name": "ACME",
+        "description": "ACME",
+        "frequency": "monthly",
+        "last_amount": {"amount": 100},
+        "average_amount": {"amount": 100},
+        "last_date": "2025-01-01",
+        "predicted_next_date": "2025-02-01",
+        "is_active": True,
+        "status": "MATURE",
+        "account_id": None,
+    }
+    data = merge_plaid_streams(data, [], [raw])
+    assert data.streams["b1"].role == "bill"
+    assert data.streams["b1"].override.amount == 88.0
 
 
 def test_reopen_auto_classifications():

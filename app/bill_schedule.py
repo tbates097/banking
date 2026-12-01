@@ -121,6 +121,8 @@ def refresh_bill_days_from_transactions(data: AppData) -> tuple[AppData, list[st
         bill.day = day
 
     for s in data.streams.values():
+        if s.override.schedule_locked:
+            continue
         if s.role != "bill" or s.override.cadence == "weekly":
             continue
         if s.frequency not in ("monthly", "unknown") and s.override.cadence != "monthly":
