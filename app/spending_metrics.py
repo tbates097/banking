@@ -7,6 +7,7 @@ from typing import Any, Literal
 
 from app.models import AppData, TransactionSnapshot
 from app.stream_review import normalize_merchant, parse_plaid_date
+from app.account_reconcile import credit_card_account_aliases
 from app.transaction_discovery import (
     checking_transactions,
     credit_card_account_ids,
@@ -135,14 +136,17 @@ def resolve_spending_category(
     return cat_id, label, True
 
 
-def _eligible_card_spend(
-    tx: TransactionSnapshot, cc_ids: set[str]
-) -> bool:
-    if tx.pending:
-        return False
-    if not tx.account_id or tx.account_id not in cc_ids:
-        return False
-    return tx.amount > 0
+def _canonical_card_id(data: AppData, account_id: str | None) -> str | None:
+    if not account_id:
+        return None
+    return credit_card_account_aliases(data).get(account_id)
+
+
+def _eligible_card_spend(tx: TransactionSnapshot, data: AppData) -> str | None:
+    """Return canonical planner card id when tx is a card purchase."""
+    if tx.pending or tx.amount <= 0:
+        return None
+    return _canonical_card_id(data, tx.account_id)
 
 
 def _eligible_checking_spend(tx: TransactionSnapshot, data: AppData) -> bool:
@@ -175,13 +179,13 @@ def card_account_labels(data: AppData) -> dict[str, str]:
 
 
 def enriched_spending_rows(data: AppData) -> list[dict[str, Any]]:
-    cc_ids = credit_card_account_ids(data)
     checking_ids = {t.account_id for t in checking_transactions(data) if t.account_id}
     labels = card_account_labels(data)
     rows: list[dict[str, Any]] = []
     for tx in data.transaction_cache:
         source: SpendSource | None = None
-        if _eligible_card_spend(tx, cc_ids):
+        card_id = _eligible_card_spend(tx, data)
+        if card_id:
             source = "credit_card"
         elif tx.account_id in checking_ids and _eligible_checking_spend(tx, data):
             source = "checking"
@@ -189,7 +193,8 @@ def enriched_spending_rows(data: AppData) -> list[dict[str, Any]]:
             continue
         cat_id, cat_label, needs_review = resolve_spending_category(data, tx)
         norm = _tx_norm(tx)
-        acct_label = labels.get(tx.account_id or "", "Checking")
+        acct_id = card_id if source == "credit_card" else tx.account_id
+        acct_label = labels.get(acct_id or "", "Checking")
         if source == "checking":
             acct_label = "Checking"
         rows.append(
@@ -200,7 +205,7 @@ def enriched_spending_rows(data: AppData) -> list[dict[str, Any]]:
                 "amount": round(tx.amount, 2),
                 "merchant_name": (tx.merchant_name or tx.name or "Unknown").strip(),
                 "norm": norm,
-                "account_id": tx.account_id,
+                "account_id": acct_id,
                 "account_label": acct_label,
                 "source": source,
                 "category_id": cat_id,

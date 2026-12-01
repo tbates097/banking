@@ -5,17 +5,74 @@ from typing import Any
 
 from app.credit_cards import is_credit_account
 from app.models import AppData
+from app.stream_review import normalize_merchant
 
 
 def _credit_card_account_ids(data: AppData) -> set[str]:
     return {c.account_id for c in data.credit_cards if c.account_id}
 
 
+def credit_card_account_aliases(data: AppData) -> dict[str, str]:
+    """Map Plaid credit account_ids (including pre-relink ids) → active planner card id."""
+    cards = [c for c in data.credit_cards if c.account_id]
+    aliases: dict[str, str] = {c.account_id: c.account_id for c in cards}
+    if not cards:
+        return aliases
+
+    by_mask: dict[str, str] = {}
+    by_name: dict[str, str] = {}
+    for c in cards:
+        if c.mask:
+            by_mask[c.mask] = c.account_id
+        key = normalize_merchant(c.name)
+        if key:
+            by_name[key] = c.account_id
+
+    def link(aid: str, mask: str | None, name: str, acct_type: str) -> None:
+        if not aid or aid in aliases:
+            return
+        is_cr = acct_type == "credit" or data.plaid_account_types.get(aid) == "credit"
+        if not is_cr:
+            return
+        if mask and mask in by_mask:
+            aliases[aid] = by_mask[mask]
+            return
+        la_key = normalize_merchant(name)
+        if la_key and la_key in by_name:
+            aliases[aid] = by_name[la_key]
+            return
+        for card_key, cid in by_name.items():
+            if card_key and la_key and (card_key in la_key or la_key in card_key):
+                aliases[aid] = cid
+                return
+
+    for la in data.plaid_linked_accounts:
+        link(la.account_id, la.mask, la.name, la.type or "")
+        if la.mask and la.mask in by_mask and la.account_id not in aliases:
+            aliases[la.account_id] = by_mask[la.mask]
+
+    for aid, typ in list(data.plaid_account_types.items()):
+        if typ != "credit" or aid in aliases:
+            continue
+        prev = next(
+            (a for a in data.plaid_linked_accounts if a.account_id == aid), None
+        )
+        if prev:
+            link(aid, prev.mask, prev.name, "credit")
+        elif aid in {t.account_id for t in data.transaction_cache if t.account_id}:
+            # Cached spend on a credit id with no link row — keep as credit, not checking.
+            pass
+
+    return aliases
+
+
 def is_linked_credit_card(data: AppData, account_id: str | None) -> bool:
     """Credit card accounts from Plaid/manual list — used to exclude tx review rows."""
     if not account_id:
         return False
-    return account_id in _credit_card_account_ids(data)
+    if account_id in _credit_card_account_ids(data):
+        return True
+    return account_id in credit_card_account_aliases(data)
 
 
 def is_account_credit(data: AppData, account_id: str | None) -> bool:
@@ -24,11 +81,16 @@ def is_account_credit(data: AppData, account_id: str | None) -> bool:
 
 
 def heal_plaid_account_types(data: AppData) -> None:
-    """Drop stale 'credit' types on accounts that are not linked credit cards."""
-    cc = _credit_card_account_ids(data)
+    """Keep credit typing for planner cards and legacy Plaid credit account ids."""
+    aliases = credit_card_account_aliases(data)
     cached = {t.account_id for t in data.transaction_cache if t.account_id}
     for aid in cached:
-        if aid not in cc and data.plaid_account_types.get(aid) == "credit":
+        if aid in aliases:
+            data.plaid_account_types[aid] = "credit"
+        elif (
+            aid not in _credit_card_account_ids(data)
+            and data.plaid_account_types.get(aid) == "credit"
+        ):
             data.plaid_account_types[aid] = "depository"
 
 

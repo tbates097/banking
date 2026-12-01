@@ -50,13 +50,16 @@ def refresh_plaid_linked_accounts(
         if aid in seen:
             continue
         prev = old_by_id.get(aid)
+        typ = data.plaid_account_types.get(aid, "")
+        if prev and (prev.type or "").lower() == "credit":
+            typ = "credit"
         rows.append(
             PlaidLinkedAccount(
                 account_id=aid,
-                name="Account",
-                mask=None,
-                type=data.plaid_account_types.get(aid, ""),
-                subtype=None,
+                name=prev.name if prev and prev.name != "Account" else "Account",
+                mask=prev.mask if prev else None,
+                type=typ,
+                subtype=prev.subtype if prev else None,
                 txs_cached=count,
                 plaid_item_id=prev.plaid_item_id if prev else plaid_item_id,
             )

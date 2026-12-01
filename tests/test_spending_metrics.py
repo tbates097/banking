@@ -1,6 +1,7 @@
 from datetime import date, timedelta
 
-from app.models import AppData, CreditCardAccount, TransactionSnapshot
+from app.models import AppData, CreditCardAccount, PlaidLinkedAccount, TransactionSnapshot
+from app.account_reconcile import credit_card_account_aliases, heal_plaid_account_types
 from app.spending_metrics import (
     apply_spending_merchant_patch,
     enriched_spending_rows,
@@ -137,3 +138,52 @@ def test_category_patch_updates_month_rollup():
 
 def test_models_default_lookback_730():
     assert AppData().transactions_lookback_days == 730
+
+
+def test_metrics_includes_legacy_plaid_credit_account_ids():
+    today = date.today()
+    old = (today.replace(day=1) - timedelta(days=120)).replace(day=5)
+    recent = today.replace(day=8)
+    data = AppData(
+        credit_cards=[
+            CreditCardAccount(
+                account_id="cc_new",
+                name="Venture",
+                mask="7567",
+                pay_priority=0,
+                source="plaid",
+            ),
+        ],
+        plaid_account_types={"cc_old": "credit", "cc_new": "credit"},
+        plaid_linked_accounts=[
+            PlaidLinkedAccount(
+                account_id="cc_old",
+                name="Venture",
+                mask="7567",
+                type="credit",
+                txs_cached=80,
+            ),
+            PlaidLinkedAccount(
+                account_id="cc_new",
+                name="Venture",
+                mask="7567",
+                type="credit",
+                txs_cached=12,
+            ),
+        ],
+        transactions_lookback_days=730,
+    )
+    data.transaction_cache = [
+        _tx("old", old, 200, "cc_old", "Store"),
+        _tx("new", recent, 50, "cc_new", "Store"),
+    ]
+    aliases = credit_card_account_aliases(data)
+    assert aliases["cc_old"] == "cc_new"
+    heal_plaid_account_types(data)
+    assert data.plaid_account_types["cc_old"] == "credit"
+    payload = spending_metrics_payload(data, include_transactions=False)
+    mk_old = old.strftime("%Y-%m")
+    mk_new = recent.strftime("%Y-%m")
+    by = {m["month"]: m for m in payload["months"]}
+    assert by[mk_old]["by_card"]["cc_new"] == 200
+    assert by[mk_new]["by_card"]["cc_new"] == 50
