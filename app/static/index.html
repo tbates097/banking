@@ -515,6 +515,8 @@
       <div class="note-foot">
         <span>buffer</span>
         <input type="number" id="buf" min="0" step="50" value="500" onchange="saveState()">
+        <span class="hint">bill grace (days)</span>
+        <input type="number" id="bill-grace" min="0" max="14" step="1" value="3" title="Extra days after each payday window when estimating safe-to-spend" onchange="saveState()">
       </div>
     </article>
 
@@ -830,6 +832,8 @@ async function loadState() {
   creditCards.forEach((c, i) => { c.pay_priority = c.pay_priority ?? i; });
   document.getElementById('bal').value = state.balance ?? 2000;
   document.getElementById('buf').value = state.buffer ?? 500;
+  const bg = document.getElementById('bill-grace');
+  if (bg) bg.value = state.bill_grace_days ?? 3;
   document.getElementById('pc-amt').value = state.income?.paycheck_amount ?? 2200;
   document.getElementById('pc-next').value = state.income?.paycheck_next || '';
   document.getElementById('r-amt').value = state.income?.rental_amount ?? 900;
@@ -878,6 +882,8 @@ async function saveState() {
 function pullForm() {
   state.balance = parseFloat(document.getElementById('bal').value) || 0;
   state.buffer = parseFloat(document.getElementById('buf').value) || 0;
+  const bg = document.getElementById('bill-grace');
+  state.bill_grace_days = bg ? parseInt(bg.value, 10) || 0 : (state.bill_grace_days ?? 3);
   state.income.paycheck_amount = parseFloat(document.getElementById('pc-amt').value) || 0;
   state.income.paycheck_next = document.getElementById('pc-next').value || null;
   state.income.rental_amount = parseFloat(document.getElementById('r-amt').value) || 0;
@@ -1478,7 +1484,7 @@ function renderBillsUi() {
 
 function manualRow(i, b) {
   return `<div class="bill-row">
-    <input type="number" min="1" max="31" value="${b.day}" onchange="manualBills[${i}].day=+this.value;saveState()">
+    <input type="number" min="1" max="31" value="${b.day}" onchange="manualBills[${i}].day=+this.value;manualBills[${i}].day_locked=true;saveState()">
     <input type="text" value="${esc(b.desc)}" onchange="manualBills[${i}].desc=this.value;saveState()">
     <input type="number" min="0" step="0.01" value="${b.amt}" onchange="manualBills[${i}].amt=+this.value;saveState()">
     <button class="rm" onclick="manualBills.splice(${i},1);renderBillsUi();saveState()">×</button>
@@ -1786,6 +1792,7 @@ async function replan(opts = {}) {
   const body = {
     balance: state.balance,
     buffer: state.buffer,
+    bill_grace_days: state.bill_grace_days ?? 3,
     income: state.income,
     manual_bills: manualBills,
     cc_payments: ccs,

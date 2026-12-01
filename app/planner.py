@@ -237,6 +237,7 @@ def plan_input_from_app(data: AppData) -> PlanInput:
     return PlanInput(
         balance=data.balance,
         buffer=data.buffer,
+        bill_grace_days=max(0, data.bill_grace_days),
         income=data.income,
         manual_bills=data.manual_bills,
         cc_payments=data.cc_payments,
@@ -646,9 +647,10 @@ def compute_plan(inp: PlanInput) -> dict[str, Any]:
 
     window_specs = plan_window_specs(today, payday_dates, tgt)
 
+    plan_through = add_days(tgt, max(0, inp.bill_grace_days))
     tgt_events = build_events(
         today,
-        tgt,
+        plan_through,
         inp.income,
         inp.manual_bills,
         streams,
@@ -679,9 +681,10 @@ def compute_plan(inp: PlanInput) -> dict[str, Any]:
         w_start = spec.w_start
         w_end = spec.w_end
         lookahead_end = spec.lookahead_end
+        la_through = add_days(lookahead_end, max(0, inp.bill_grace_days))
         la_events = build_events(
             w_start,
-            lookahead_end,
+            la_through,
             inp.income,
             inp.manual_bills,
             streams,

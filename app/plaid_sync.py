@@ -273,6 +273,10 @@ def sync_from_plaid(data: AppData) -> SyncResult:
     reopen_auto_classifications(data)
     data = infer_income(data)
     suppress_non_checking_stream_reviews(data)
+    from app.bill_schedule import refresh_bill_days_from_transactions
+
+    data, bill_hints = refresh_bill_days_from_transactions(data)
+    warnings.extend(bill_hints)
     return SyncResult(
         data=data, warnings=warnings, credit_cards_from_plaid=cc_total
     )

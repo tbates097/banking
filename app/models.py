@@ -64,6 +64,7 @@ class ManualBill(BaseModel):
     day: int = 1
     desc: str = ""
     amt: float = 0.0
+    day_locked: bool = False
 
 
 class CcPayment(BaseModel):
@@ -134,6 +135,7 @@ class SavingsGoal(BaseModel):
 class AppData(BaseModel):
     balance: float = 0.0
     buffer: float = 500.0
+    bill_grace_days: int = 3
     income: IncomeConfig = Field(default_factory=IncomeConfig)
     manual_bills: list[ManualBill] = Field(default_factory=list)
     cc_payments: list[CcPayment] = Field(default_factory=list)
@@ -168,6 +170,7 @@ class AppData(BaseModel):
 class PlanInput(BaseModel):
     balance: float
     buffer: float
+    bill_grace_days: int = 3
     income: IncomeConfig
     manual_bills: list[ManualBill]
     cc_payments: list[CcPayment]
