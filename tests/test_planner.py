@@ -47,6 +47,42 @@ def test_pending_stream_excluded_from_events():
     assert not any(e.desc == "Gym" for e in ev)
 
 
+def test_cc_payment_on_window_start_counts():
+    today = date.today()
+    through = today + timedelta(days=14)
+    ccs = [
+        CcPayment(
+            date=today.isoformat(),
+            note="Venture",
+            amt=1005.02,
+        )
+    ]
+    ev = build_events(today, through, _base_income(), [], [], ccs)
+    cc = [e for e in ev if e.type == "cc"]
+    assert len(cc) == 1
+    assert cc[0].amt == -1005.02
+
+
+def test_plan_window_reflects_added_cc_on_start_date():
+    today = date.today()
+    inp = PlanInput(
+        balance=5000,
+        buffer=200,
+        income=_base_income(),
+        manual_bills=[],
+        cc_payments=[
+            CcPayment(date=today.isoformat(), note="Venture", amt=1005.02),
+        ],
+        credit_cards=[],
+        streams=[],
+        goals=[],
+        project_through=(today + timedelta(days=40)).isoformat(),
+    )
+    out = compute_plan(inp)
+    first = out["windows"][0]
+    assert first["cc"] == 1005.02
+
+
 def test_confirmed_bill_in_events():
     today = date.today()
     through = today + timedelta(days=45)

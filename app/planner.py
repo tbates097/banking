@@ -411,7 +411,7 @@ def build_events(
         if not p.amt or not p.date:
             continue
         pd2 = parse_date(p.date)
-        if pd2 > from_date and pd2 <= through_date:
+        if from_date <= pd2 <= through_date:
             events.append(
                 Event(pd2, p.note or "CC payment", -abs(p.amt), "cc")
             )

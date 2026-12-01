@@ -1447,7 +1447,7 @@ async function addSuggestedCcPayment(windowStart, accountId, amt, btn) {
   renderCC();
   if (btn) { btn.disabled = true; btn.textContent = '…'; }
   try {
-    await replan();
+    await replan({ scroll: false });
   } catch (e) {
     document.getElementById('sync-status').textContent = 'Could not refresh plan: ' + (e.message || e);
     if (btn) { btn.disabled = false; btn.textContent = 'Add'; }
@@ -1592,7 +1592,7 @@ async function syncBank() {
   }
 }
 
-function renderPlan(res) {
+function renderPlan(res, opts = {}) {
   const s = res.summary;
   const zone = document.getElementById('results-zone');
   const suggestWarn = s.plan_note ? `<div class="banner-warn show" style="margin-bottom:12px;">${esc(s.plan_note)}</div>` : '';
@@ -1651,10 +1651,10 @@ function renderPlan(res) {
 
   zone.innerHTML = suggestWarn + metricsHtml + (goalsHtml || '<div class="hint span-2">Add a savings goal to see guidance.</div>') + winsHtml + tlHtml;
   zone.classList.add('open');
-  zone.scrollIntoView({ behavior: 'smooth' });
+  if (opts.scroll !== false) zone.scrollIntoView({ behavior: 'smooth' });
 }
 
-async function replan() {
+async function replan(opts = {}) {
   setDefaultDates();
   pullForm();
   await saveState();
@@ -1671,7 +1671,7 @@ async function replan() {
     bill_setup_complete: !!state.bill_setup_complete,
   };
   const res = await api('/api/plan', { method: 'POST', body: JSON.stringify(body) });
-  renderPlan(res);
+  renderPlan(res, opts);
 }
 
 async function calc() {
