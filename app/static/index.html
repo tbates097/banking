@@ -1444,9 +1444,7 @@ async function addSuggestedCcPayment(windowStart, accountId, amt, btn) {
   const card = creditCards.find(c => c.account_id === accountId);
   const label = card ? (card.name + (card.mask ? ' ···' + card.mask : '')) : 'CC payment';
   ccs.push({ date: windowStart, note: label, amt: amt });
-  if (card) card.balance = Math.max(0, card.balance - amt);
   renderCC();
-  renderCreditCards();
   if (btn) { btn.disabled = true; btn.textContent = '…'; }
   try {
     await replan();
