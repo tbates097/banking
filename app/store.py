@@ -132,6 +132,9 @@ def normalize_app_data(data: AppData) -> AppData:
             needs_reconcile = True
         if needs_reconcile:
             data, _ = reconcile_accounts_from_transactions(data, [])
+    for bill in data.manual_bills:
+        if (bill.desc or "").strip() or bill.amt > 0:
+            bill.day_locked = True
     return data
 
 

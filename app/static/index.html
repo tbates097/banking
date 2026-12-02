@@ -706,6 +706,7 @@ async function boot() {
     if (!me.authenticated) return;
     document.getElementById('login-overlay').classList.add('hide');
     await loadState();
+    await seedManualBillsIfEmpty();
   } catch (e) {}
   setDefaultDates();
   try {
@@ -720,6 +721,7 @@ async function doLogin() {
     await api('/api/login', { method: 'POST', body: JSON.stringify({ password: pw }) });
     document.getElementById('login-overlay').classList.add('hide');
     await loadState();
+    await seedManualBillsIfEmpty();
     setDefaultDates();
   } catch (e) {
     document.getElementById('login-err').textContent = e.message || 'Login failed';
@@ -888,8 +890,28 @@ async function loadState() {
   }
 }
 
+function collectManualBillsFromDom() {
+  const list = document.getElementById('bills-list');
+  if (!list) return;
+  list.querySelectorAll('.bill-row[data-kind="manual"]').forEach((row) => {
+    const i = parseInt(row.getAttribute('data-index'), 10);
+    if (Number.isNaN(i) || !manualBills[i]) return;
+    const inputs = row.querySelectorAll('input');
+    if (inputs.length < 3) return;
+    const day = parseInt(inputs[0].value, 10);
+    manualBills[i] = {
+      ...manualBills[i],
+      day: Math.min(31, Math.max(1, day || 1)),
+      desc: inputs[1].value,
+      amt: parseFloat(inputs[2].value) || 0,
+      day_locked: true,
+    };
+  });
+}
+
 async function saveState() {
   pullForm();
+  collectManualBillsFromDom();
   state.manual_bills = manualBills;
   state.cc_payments = ccs;
   state.goals = goals;
@@ -1616,8 +1638,22 @@ function renderBillsUi() {
   }).join('');
 }
 
+function defaultManualBillSeed() {
+  return [
+    { id: crypto.randomUUID(), day: 2, desc: 'Rent / mortgage', amt: 859.70, day_locked: true },
+    { id: crypto.randomUUID(), day: 11, desc: 'Adobe', amt: 15.89, day_locked: true },
+  ];
+}
+
+async function seedManualBillsIfEmpty() {
+  if (manualBills.length) return;
+  manualBills = defaultManualBillSeed();
+  renderBillsUi();
+  await saveState();
+}
+
 function manualRow(i, b) {
-  return `<div class="bill-row">
+  return `<div class="bill-row" data-kind="manual" data-index="${i}">
     <input type="number" min="1" max="31" value="${b.day}" onchange="manualBills[${i}].day=+this.value;manualBills[${i}].day_locked=true;saveState()">
     <input type="text" value="${esc(b.desc)}" onchange="manualBills[${i}].desc=this.value;manualBills[${i}].day_locked=true;saveState()">
     <input type="number" min="0" step="0.01" value="${b.amt}" onchange="manualBills[${i}].amt=+this.value;manualBills[${i}].day_locked=true;saveState()">
@@ -1626,7 +1662,7 @@ function manualRow(i, b) {
 }
 
 function addManualBill() {
-  manualBills.push({ id: crypto.randomUUID(), day: 1, desc: '', amt: 0 });
+  manualBills.push({ id: crypto.randomUUID(), day: 1, desc: '', amt: 0, day_locked: true });
   renderBillsUi();
 }
 
@@ -1949,12 +1985,6 @@ async function calc() {
   await replan();
 }
 
-if (!manualBills.length) {
-  manualBills = [
-    { id: crypto.randomUUID(), day: 2, desc: 'Rent / mortgage', amt: 859.70 },
-    { id: crypto.randomUUID(), day: 11, desc: 'Adobe', amt: 15.89 },
-  ];
-}
 boot();
 </script>
 </body>

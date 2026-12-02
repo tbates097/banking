@@ -26,7 +26,7 @@ def test_infer_monthly_day_mode():
     assert conf >= 0.75
 
 
-def test_refresh_updates_manual_bill_day():
+def test_refresh_does_not_update_manual_bill_day():
     months = [
         date(2025, 8, 1),
         date(2025, 9, 1),
@@ -53,8 +53,8 @@ def test_refresh_updates_manual_bill_day():
     )
     data.transaction_cache = txs
     data, hints = refresh_bill_days_from_transactions(data)
-    assert data.manual_bills[0].day == 1
-    assert hints
+    assert data.manual_bills[0].day == 6
+    assert not any("Pennymac" in h or "Bill" in h for h in hints)
 
 
 def test_manual_bill_day_locked_skips_inference():

@@ -7,11 +7,7 @@ from typing import Any
 
 from app.models import AppData, ManualBill, StreamRecord
 from app.stream_review import normalize_merchant, parse_plaid_date
-from app.transaction_discovery import (
-    checking_transactions,
-    group_merchants,
-    infer_cadence,
-)
+from app.transaction_discovery import checking_transactions, group_merchants
 
 MIN_MONTH_SAMPLES = 3
 MIN_DAY_VOTES = 2
@@ -93,32 +89,12 @@ def _next_monthly_on_day(after: date, day: int) -> date:
 
 
 def refresh_bill_days_from_transactions(data: AppData) -> tuple[AppData, list[str]]:
-    """Infer monthly bill debit days from checking history; respect day_locked."""
+    """Infer monthly debit days for bank stream bills only (manual_bills are user-owned)."""
     hints: list[str] = []
     months_back = max(6, min(data.transactions_lookback_days // 30, 24))
     since = date.today() - timedelta(days=months_back * 31)
     groups = group_merchants(checking_transactions(data), since)
     today = date.today()
-
-    for bill in data.manual_bills:
-        if bill.day_locked or not bill.desc:
-            continue
-        g = _best_outflow_group(groups, bill)
-        if not g:
-            continue
-        cadence = infer_cadence(g.dates)
-        if cadence != "monthly" and len(_monthly_payment_days(g.dates)) < MIN_MONTH_SAMPLES:
-            continue
-        day, samples, conf = infer_monthly_payment_day(g.dates)
-        if day is None:
-            continue
-        if bill.day == day:
-            continue
-        hints.append(
-            f"Bill «{bill.desc}»: day {bill.day} → {day} "
-            f"({samples} months of debits, {conf:.0%} agreement)."
-        )
-        bill.day = day
 
     for s in data.streams.values():
         if s.override.schedule_locked:

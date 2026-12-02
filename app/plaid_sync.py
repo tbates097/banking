@@ -193,6 +193,7 @@ def _request_transactions_refresh(
 
 def sync_from_plaid(data: AppData) -> SyncResult:
     ensure_plaid_items(data)
+    manual_bills_snapshot = [b.model_copy(deep=True) for b in data.manual_bills]
     if not bank_linked(data):
         raise ValueError("Bank not connected")
     client = plaid_client()
@@ -310,6 +311,7 @@ def sync_from_plaid(data: AppData) -> SyncResult:
             "only sends ~90 days on credit cards — history builds over time)."
         )
     warnings.append(sync_depth_summary_line(data))
+    data.manual_bills = manual_bills_snapshot
     return SyncResult(
         data=data, warnings=warnings, credit_cards_from_plaid=cc_total
     )
